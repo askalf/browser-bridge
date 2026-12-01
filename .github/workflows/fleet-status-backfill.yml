@@ -1,17 +1,25 @@
-# Manual: posts the fleet review-lane statuses on every open same-repo PR. Run it right after
-# the fleet/* contexts become required checks, so PRs opened before that report.
+# Posts the fleet review-lane statuses on the head of every open PR, a fork's included, per commit.
+# On its schedule it is the reconciliation: fleet-status.yml hears a PR arrive at a head and leave
+# one, but GitHub can hold or never deliver an event, and until something computes that head again
+# the PRs there show a status that is no longer theirs. The schedule asks for an attempt twice an
+# hour; a head is put right when a run reaches it, reads it and posts, and GitHub can start a
+# scheduled run late or not at all. The run keeps to the hour's request allowance and leaves the
+# rest of it to the status jobs that answer events. By hand, run it right after the fleet/*
+# contexts become required checks, so PRs opened before that report.
 name: Fleet status backfill
 
 on:
+  schedule:
+    - cron: '29,59 * * * *'
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   backfill:
-    # Our own script on its own trigger, never PR code: on our runner, so GitHub's hosted
-    # queue going down does not stop it. A fork repository has no browser-bridge-exec runners,
-    # so there it runs on GitHub's.
+    # Our own script on its own triggers, a schedule and a dispatch, never PR code: on our runner,
+    # so GitHub's hosted queue going down does not stop it.
+    # A fork repository has no browser-bridge-exec runners, so there it runs on GitHub's.
     runs-on: ${{ github.repository == 'askalf/browser-bridge' && fromJSON('["self-hosted","browser-bridge-exec"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -24,3 +32,4 @@ jobs:
       - uses: askalf/ci/actions/fleet-status@a3aaf763db897071c925127a3f19ffc1b2f56019 # main 2026-12-01, askalf/ci#266
         with:
           all-open: 'true'
+          per-commit: 'true'
