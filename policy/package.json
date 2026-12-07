@@ -41,7 +41,7 @@
   },
   "optionalDependencies": {
     "@anthropic-ai/sdk": "^1.1.0",
-    "puppeteer-core": "^25.3.0"
+    "puppeteer-core": "^26.0.0"
   },
   "license": "MIT",
   "author": "Sprayberry Labs",
