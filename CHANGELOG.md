@@ -12,6 +12,10 @@ time, rename that heading to `## [X.Y.Z] - YYYY-MM-DD`, push a tag
 
 ## [Unreleased]
 
+### Security
+
+- `tar` is overridden to `^8.0.2`, here and in `policy/`. It is in the tree only through the fuzz devDependency (`@jazzer.js/core` 4.0.0, then `@jazzer.js/fuzzer`, then `cmake-js` 8, which asks for `tar ^7.5.6`), and every advisory against the 7.x version it resolved is fixed only in 8.x. The image installs with `--omit=dev`, so it never held `tar`.
+
 ## [0.8.0] - 2026-10-06
 
 ### Fixed

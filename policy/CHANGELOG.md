@@ -4,6 +4,9 @@ All notable changes to `@askalf/fieldpass` are documented here.
 
 ## [Unreleased]
 
+### Security
+- `tar` is overridden to `^8.0.2` in the development lockfile. It comes in only through the fuzz devDependency, so the published package and its installs are unchanged.
+
 ### Fixed
 - `examples/crewai-picket` moves to `crewai==1.15.35`, which allows the fixed `mcp`, and raises
   its `mcp` floor to 1.30.0 and its `aiohttp` floor to 3.14.4. Examples only; nothing fieldpass
