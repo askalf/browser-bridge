@@ -9,7 +9,8 @@ on:
     types: [completed]
 
 # The called workflow's job token reads the run, its artifact, redline.yml and the PR. The post
-# itself uses REDLINE_REVIEWER_TOKEN.
+# itself uses REDLINE_REVIEWER_TOKEN, and the second lens's post, as sprayberry-secondread,
+# REDLINE_SECOND_REVIEWER_TOKEN.
 permissions:
   actions: read
   contents: read
@@ -20,5 +21,7 @@ jobs:
     uses: askalf/ci/.github/workflows/redline-post-verdict.yml@51ae869b3d3620d23d09b8f31b956e0ad7349ce0 # main 2026-12-12, askalf/ci#306
     with:
       redline-ref: 51ae869b3d3620d23d09b8f31b956e0ad7349ce0
+      second-reviewer-login: sprayberry-secondread
     secrets:
       reviewer-token: ${{ secrets.REDLINE_REVIEWER_TOKEN }}
+      second-reviewer-token: ${{ secrets.REDLINE_SECOND_REVIEWER_TOKEN }}
