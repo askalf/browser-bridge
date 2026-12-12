@@ -12,6 +12,10 @@ time, rename that heading to `## [X.Y.Z] - YYYY-MM-DD`, push a tag
 
 ## [Unreleased]
 
+### Security
+
+- `policy/`: `node-html-parser` resolves to 9.0.20, which moves `css-select` to 7 and so `css-what` to 8.1.0. The three `css-what` advisories (deeply nested selectors that overflow the parser or the serializer call stack, and raw structural delimiters accepted and re-emitted in selectors) are fixed only in 8.x, and `css-select` 5, which 9.0.10 asked for, takes `css-what` 6. The range in `policy/package.json` (`^9.0.1`) already allowed it, so only the lockfile changes.
+
 ## [0.8.0] - 2026-12-12
 
 ### Security
