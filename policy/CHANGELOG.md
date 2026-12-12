@@ -4,6 +4,8 @@ All notable changes to `@askalf/fieldpass` are documented here.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
 ### Security
 - `tar` is overridden to `^8.0.2` in the development lockfile. It comes in only through the fuzz devDependency, so the published package and its installs are unchanged.
 
@@ -13,8 +15,6 @@ All notable changes to `@askalf/fieldpass` are documented here.
   ships has a Python dependency.
 - The examples' `_plumbing_check.py` checks for the three tools it uses instead of the server's
   whole tool list, which grew and failed the check on any `mcp` version.
-
-## [0.7.0] - 2026-10-06
 
 ### Fixed
 - Invisible characters outside the old zero-width list (bidi marks and
