@@ -70,7 +70,6 @@ The run exits 0 only if all three planes prove out (`GOVERNED_AGENT_PASS`).
 
 fieldpass is the browser leg of the Own Your Stack agent-security tools:
 [redstamp](https://github.com/askalf/redstamp) (actions) ·
-[truecopy](https://github.com/askalf/truecopy) (skills) ·
-[plumbline](https://github.com/askalf/plumbline) (trajectory). redstamp has the same
+[truecopy](https://github.com/askalf/truecopy) (skills). redstamp has the same
 four-framework series for MCP *tool* governance — this series is the *browser*
 counterpart.

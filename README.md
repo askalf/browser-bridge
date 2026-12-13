@@ -90,7 +90,6 @@ Part of **[Own Your Stack](https://github.com/askalf)**: open tools for owning y
 - **[redstamp](https://github.com/askalf/redstamp)**: own your agent security
 - **[truecopy](https://github.com/askalf/truecopy)**: own your agent skills · [truecopy-action](https://github.com/askalf/truecopy-action) gates them in CI
 - **[cordon](https://github.com/askalf/cordon)**: own your prompts
-- **[plumbline](https://github.com/askalf/plumbline)**: own your agent trajectory
 - **[fieldpass](policy/)**: own your agent browser
 - **[amnesia](https://github.com/askalf/amnesia)**: own your search
 - **[ci](https://github.com/askalf/ci)**: own your CI · gating review in CI and [retrying checkouts](https://github.com/askalf/ci/tree/main/actions/checkout-with-retry)

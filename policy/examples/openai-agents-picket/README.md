@@ -74,7 +74,6 @@ server — pass `env` explicitly or the firewall runs with an open allowlist
 
 fieldpass is the browser leg of the Own Your Stack agent-security tools:
 [redstamp](https://github.com/askalf/redstamp) (actions) ·
-[truecopy](https://github.com/askalf/truecopy) (skills) ·
-[plumbline](https://github.com/askalf/plumbline) (trajectory). redstamp has the same
+[truecopy](https://github.com/askalf/truecopy) (skills). redstamp has the same
 four-framework series for MCP *tool* governance — this series is the *browser*
 counterpart.
