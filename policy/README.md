@@ -267,7 +267,5 @@ examples/              LangGraph.js · OpenAI Agents SDK · CrewAI · AutoGen, e
 
 fieldpass governs the **browser**, and composes with **[redstamp](https://github.com/askalf/redstamp)**, which contains the call, and **[truecopy](https://github.com/askalf/truecopy)**, which vets the tool — and with **[cordon](https://github.com/askalf/cordon)** (prompts/PII).
 
-Related: **[plumbline](https://github.com/askalf/plumbline)** — own your agent *trajectory*: out-of-band, read-only monitoring of the whole action sequence against the declared job. A monitor above the in-path layers, never a blocker.
-
 ---
 Part of **[Own Your Stack](https://github.com/askalf)** — own your AI infrastructure instead of renting it by the token. Built by Thomas Sprayberry · MIT.

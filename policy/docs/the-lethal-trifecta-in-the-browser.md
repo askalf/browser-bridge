@@ -94,8 +94,7 @@ payload a static parse can't resolve.
 
 picket (now fieldpass) is the browser leg of **Own Your Stack** — a small suite of agent-security
 building blocks: [redstamp](https://github.com/askalf/redstamp) gates actions,
-[truecopy](https://github.com/askalf/truecopy) vets skills,
-[plumbline](https://github.com/askalf/plumbline) watches the whole trajectory, and fieldpass governs the
+[truecopy](https://github.com/askalf/truecopy) vets skills, and fieldpass governs the
 browser. Each is independently useful; together they make giving an agent real
 capabilities a little less like handing it the keys and hoping.
 
