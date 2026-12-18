@@ -40,8 +40,8 @@
     "zod": "^4.4.3"
   },
   "optionalDependencies": {
-    "@anthropic-ai/sdk": "^1.1.0",
-    "puppeteer-core": "^26.0.0"
+    "@anthropic-ai/sdk": "^1.20.0",
+    "puppeteer-core": "^26.1.0"
   },
   "license": "MIT",
   "author": "Sprayberry Labs",
