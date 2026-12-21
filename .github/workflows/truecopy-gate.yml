@@ -45,6 +45,6 @@ jobs:
       - name: manifests match the live tool surface
         run: node scripts/dump-tools.mjs --check
       - name: truecopy verify
-        uses: askalf/truecopy-action@1c751a921d3bacb73f30c66054c7fe293ca6743d # v1.1.2
+        uses: askalf/truecopy-action@ffb8a3579a74e3a21b78fcf50aa698234d88f00a # v1.1.3
         with:
           verify-attestation: 'true'
