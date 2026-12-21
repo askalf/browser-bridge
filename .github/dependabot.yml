@@ -44,6 +44,17 @@ updates:
         update-types:
           - patch
           - minor
+    ignore:
+      # fast-check 5 does not load on Node 20: it calls Iterator.from at
+      # import, which Node has from 22. policy/package.json declares
+      # engines.node >= 20 and fieldpass-test-node20 runs the suite on that
+      # floor, so the bump cannot pass (#348). It is a dev dependency, so
+      # nothing published waits on it. Drop this entry when the floor moves to
+      # Node 22. test/fuzz.property.test.js then needs
+      # `import * as fc from 'fast-check'`, since 5 has no default export.
+      - dependency-name: fast-check
+        versions:
+          - '>=5.0.0'
   - package-ecosystem: github-actions
     directory: /
     schedule:
