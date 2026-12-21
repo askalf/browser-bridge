@@ -35,13 +35,13 @@
     "ai-safety"
   ],
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "node-html-parser": "^9.0.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "node-html-parser": "^9.0.22",
     "zod": "^4.4.3"
   },
   "optionalDependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
-    "puppeteer-core": "^26.1.0"
+    "@anthropic-ai/sdk": "^1.22.0",
+    "puppeteer-core": "^26.3.0"
   },
   "license": "MIT",
   "author": "Sprayberry Labs",
