@@ -90,8 +90,11 @@ function browserWsEndpoint(cdpUrl, sessionKey, token) {
  * @param {object} [hooks]
  * @param {(dialog: {type: () => string, message: () => string, accept: (promptText?: string) => Promise<void>, dismiss: () => Promise<void>}) => void} [hooks.dialog]
  *   called for each dialog on a page of this session; it must answer it
+ * @param {(target: object|null) => void} [hooks.navigated]
+ *   called when a new document commits in the main frame of a page of this
+ *   session, before any dialog that document raises
  */
-export async function connectSession(browserWSEndpoint, { dialog } = {}) {
+export async function connectSession(browserWSEndpoint, { dialog, navigated } = {}) {
   // defaultViewport null: a page keeps the size of the browser's window.
   // Puppeteer's default emulates 800x600 on every page, which leaves the page
   // claiming a screen smaller than its own window (docs/fingerprint.md,
@@ -146,6 +149,13 @@ export async function connectSession(browserWSEndpoint, { dialog } = {}) {
         accept: (promptText) => answer(true, promptText),
         dismiss: () => answer(false),
       })).catch(() => {});
+    });
+    // Page.frameNavigated on a main frame is a new document committing (a move
+    // within one document is Page.navigatedWithinDocument instead). It comes on
+    // the same session as that document's dialogs, and before them.
+    session.on('Page.frameNavigated', (event) => {
+      if (!navigated || event?.frame?.parentId || !owns(session)) return;
+      try { navigated(targetOfSession(session)); } catch { /* the hook's own failure */ }
     });
     // A target without a Page domain (a worker, the tab above a page) says no.
     session.send('Page.enable').catch(() => {});
@@ -342,6 +352,14 @@ export function buildSessionServer(rec, connect, log) {
     if (rec.browser) pushCapped(rec.browser.consoleBuffer, { type: 'dialog', text: `${what} ${how}` });
   };
 
+  // Called by the connector when a new document commits in a tab's main frame.
+  // An armed answer is for the document it was armed on, so the new one,
+  // which may be another site's, never receives it.
+  const documentChanged = (target) => {
+    if (!target) return;
+    for (const tab of tabs) if (targetOfPage(tab.page) === target) tab.dialogAnswer = null;
+  };
+
   const drop = (tab) => {
     const at = tabs.indexOf(tab);
     if (at === -1) return false;
@@ -379,10 +397,6 @@ export function buildSessionServer(rec, connect, log) {
         tab.navigations++;
         tab.refs = new Map();
       });
-      // An armed dialog answer is for the document it was armed on.
-      page.on('framenavigatednewdocument', (frame) => {
-        if (isMainFrame(page, frame)) tab.dialogAnswer = null;
-      });
     }
     return tab;
   };
@@ -410,7 +424,7 @@ export function buildSessionServer(rec, connect, log) {
     if (rec.closed) throw new Error('mcp session closed');
     if (rec.browser) return rec.browser;
     if (!rec.connecting) {
-      rec.connecting = Promise.resolve(connect(`mcp-${rec.id ?? 'pending'}`, { dialog: answerDialog }))
+      rec.connecting = Promise.resolve(connect(`mcp-${rec.id ?? 'pending'}`, { dialog: answerDialog, navigated: documentChanged }))
         .then(async (b) => {
           rec.connecting = null;
           if (rec.closed) {

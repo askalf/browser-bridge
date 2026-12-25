@@ -165,12 +165,25 @@ test('a ref does not outlive its snapshot or its page', { skip }, async (t) => {
   assert.equal(unknown.isError, true);
   assert.match(unknown.text, /unknown ref "e\d+": refs come from the latest browser_snapshot/);
 
-  // A ref from the latest snapshot, after the page it described is gone.
+  // A ref from the latest snapshot, after its page navigated: the navigation
+  // ends every ref of the tab.
   const live = refOf(second, /button "Apply coupon"/);
   await ok('navigate', { url: `${origin}/about` });
-  const gone = await call('click', { ref: live });
-  assert.equal(gone.isError, true);
-  assert.match(gone.text, /is no longer on the page: take a new browser_snapshot/);
+  const ended = await call('click', { ref: live });
+  assert.equal(ended.isError, true);
+  assert.match(ended.text, /unknown ref "e\d+": refs come from the latest browser_snapshot/);
+});
+
+test('an armed dialog answer is not given to the next document in the tab', { skip }, async (t) => {
+  const { origin, ok, out } = await world(t);
+  await ok('navigate', { url: `${origin}/` });
+  assert.equal(await ok('handle_dialog', { accept: true }), 'the next dialog on tab 1 will be accepted');
+  // The armed action navigates instead of prompting.
+  await ok('navigate', { url: `${origin}/about` });
+  await ok('navigate', { url: `${origin}/` });
+  const r = await ok('click', { selector: '#remove' });
+  assert.match(r, /note: confirm dialog on tab 1 was cancelled/);
+  assert.equal(await out(), '"kept"');
 });
 
 test('a pushState that keeps every node still ends the refs', { skip }, async (t) => {
@@ -310,7 +323,8 @@ test('a session whose last tab is gone opens a new one on the next call', { skip
   await ok('navigate', { url: `${origin}/` });
   assert.equal(await ok('tabs', { action: 'close' }), 'no open tabs');
   assert.match(await ok('navigate', { url: `${origin}/about` }), /title: About/);
-  assert.match(await ok('tabs', { action: 'list' }), /\* 1\. "About"/);
+  // Tab numbers are never reused: the replacement is tab 2.
+  assert.match(await ok('tabs', { action: 'list' }), /^tabs \(\* is current\):\n\* 2\. "About"/);
 });
 
 test('a tab closed from outside, as the bridge\'s idle reaper does, is replaced on the next call', { skip }, async (t) => {
@@ -330,7 +344,7 @@ test('a tab closed from outside, as the bridge\'s idle reaper does, is replaced 
   assert.equal(listed, 'no open tabs\nnote: the last tab closed; the next call opens a new one');
 
   assert.match(await ok('navigate', { url: `${origin}/about` }), /title: About$/);
-  assert.match(await ok('tabs', { action: 'list' }), /\* 1\. "About"/);
+  assert.match(await ok('tabs', { action: 'list' }), /^tabs \(\* is current\):\n\* 2\. "About"/);
 });
 
 test('go_back and go_forward move through the tab\'s history, and say when there is none', { skip }, async (t) => {

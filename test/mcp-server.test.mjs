@@ -268,7 +268,7 @@ function agentBrowser({ tree, missing = [] } = {}) {
   browser.page.calls.length = 0;
   const agent = { ...browser, calls, target, mainFrame, emit: (event, arg) => listeners.get(event)(arg) };
   // What the session hands its connector: dialogs come in through here.
-  agent.connect = (key, hooks) => { agent.dialog = hooks.dialog; return agent; };
+  agent.connect = (key, hooks) => { agent.dialog = hooks.dialog; agent.navigated = hooks.navigated; return agent; };
   return agent;
 }
 
@@ -574,15 +574,17 @@ test('an armed answer is for the current tab\'s document: another tab, or a new 
   await browser.dialog(unknown);
   assert.deepEqual(unknown.answered, ['dismiss'], 'nor does a dialog whose tab is not known');
 
-  // A move within the document keeps the answer; a new document retires it.
+  // A move within the document keeps the answer, as does a new document in
+  // another tab; a new document in this tab retires it.
   browser.emit('framenavigated', browser.mainFrame);
-  browser.emit('framenavigatednewdocument', { name: 'an iframe' });
+  browser.navigated({ name: 'another tab' });
+  browser.navigated(null);
   const mine = fakeDialog('prompt', 'Name?', browser.target);
   await browser.dialog(mine);
   assert.deepEqual(mine.answered, ['accept', 'Ada']);
 
   await client.callTool({ name: 'browser_handle_dialog', arguments: { accept: true, promptText: 'Ada' } });
-  browser.emit('framenavigatednewdocument', browser.mainFrame);
+  browser.navigated(browser.target);
   const later = fakeDialog('prompt', 'Name?', browser.target);
   await browser.dialog(later);
   assert.deepEqual(later.answered, ['dismiss']);
