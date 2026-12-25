@@ -23,7 +23,24 @@ const URL_CAP = 300;
 
 // Collapse runs of whitespace: layout whitespace says nothing about the page.
 const squash = (s) => String(s).replace(/\s+/g, ' ').trim();
-const quote = (s) => JSON.stringify(String(s));
+
+// Characters JSON leaves alone that still break or hide text: the C1 controls
+// (U+0085 is a line break), the Unicode line and paragraph separators, and the
+// zero-width and bidirectional formatting characters.
+const UNSAFE = /[\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
+const escapeUnsafe = (s) => s.replace(UNSAFE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/**
+ * Page-controlled text as a JSON string that stays on one line whatever the
+ * page put in it.
+ */
+export const quote = (s) => escapeUnsafe(JSON.stringify(String(s)));
+
+/**
+ * Page-controlled text for a place that is not quoted (`title: ...`): line
+ * breaks and control characters become spaces.
+ */
+export const oneLine = (s) => String(s).replace(/[\u0000-\u001f]/g, ' ').replace(UNSAFE, ' ');
 const clip = (s, cap) => (s.length > cap ? `${s.slice(0, cap)}…` : s);
 
 // State worth a token, in a fixed order. A false or absent state is not
@@ -102,14 +119,13 @@ export function renderSnapshot(root, { firstRef = 1, maxChars = Infinity } = {})
     (n, node) => (node && typeof node === 'object' ? n + 1 + countAll(children(node)) : n), 0);
 
   const walk = (nodes, depth) => {
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
+    for (const node of nodes) {
       if (!node || typeof node !== 'object') continue;
       if (isText(node)) {
-        // Adjacent text nodes are one run of text: "Some", "bold", "text".
-        const run = [node];
-        while (isText(nodes[i + 1])) run.push(nodes[++i]);
-        const content = squash(run.map((n) => n.name ?? '').join(''));
+        // One line per text node. Chromium's tree has no paragraphs, cells or
+        // list items, so two neighbouring text nodes may be two table cells:
+        // joined they read "105" for "10" and "5", and share one ref.
+        const content = squash(node.name ?? '');
         if (content && !write(depth, `text ${quote(content)}`, '', node)) omitted++;
         continue;
       }

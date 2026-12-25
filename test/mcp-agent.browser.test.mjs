@@ -41,6 +41,13 @@ const SHOP = `<!doctype html><title>Shop</title><body>
 
 const PAGES = {
   '/': SHOP,
+  '/popups': `<!doctype html><title>Popups</title>
+    <button id="script" onclick="window.open('/alerting')">Opens a tab that alerts while loading</button>
+    <a id="link" href="/alerting" target="_blank">Link to it</a>
+    <button id="blank" onclick="const w = window.open(''); w.alert('from a blank tab'); document.title = 'opener ran on'">Opens a blank tab and alerts in it</button>
+    <button id="push" onclick="history.pushState({}, '', location.href); document.title = 'pushed'">Push state</button>
+    <script>addEventListener('popstate', () => { document.title = 'popped'; })</script>`,
+  '/alerting': '<!doctype html><title>Alerting</title><script>alert("hello from the new tab")</script><h1>Loaded</h1>',
   '/about': '<!doctype html><title>About</title><h1>About us</h1>',
   '/help': '<!doctype html><title>Help</title><h1>Help centre</h1><button onclick="window.close()">Close</button>',
 };
@@ -64,7 +71,7 @@ async function world(t) {
   const origin = `http://127.0.0.1:${site.address().port}`;
 
   const rec = { id: 'agent' };
-  const server = buildSessionServer(rec, () => connectSession(browser.wsEndpoint()), () => {});
+  const server = buildSessionServer(rec, (key, hooks) => connectSession(browser.wsEndpoint(), hooks), () => {});
   const [clientT, serverT] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test-client', version: '0.0.0' });
   await Promise.all([server.connect(serverT), client.connect(clientT)]);
@@ -187,6 +194,61 @@ test('a dialog never hangs the session: cancelled by default, accepted when arme
   assert.match(alert, /note: alert dialog "Saved" was acknowledged$/);
   assert.equal(await out(), '"alert closed"');
   assert.match(await ok('get_console'), /\[dialog\] alert dialog "Saved" acknowledged/);
+});
+
+// A new tab that raises a dialog before it has finished loading blocks its
+// own set-up in puppeteer: no Page, no popup event, and nothing listening on
+// it. Each of these hung the session, or lost the tab, before dialogs were
+// heard on the raw session.
+for (const [how, selector, message] of [
+  ['window.open of a page that alerts while loading', '#script', 'hello from the new tab'],
+  ['a target=_blank link to that page', '#link', 'hello from the new tab'],
+  ['an alert called on a blank tab by its opener', '#blank', 'from a blank tab'],
+]) {
+  test(`a dialog in a tab that is still opening is answered: ${how}`, { skip }, async (t) => {
+    const { origin, ok } = await world(t);
+    await ok('navigate', { url: `${origin}/popups` });
+    const seen = [await ok('click', { selector })];
+    // The tab is adopted once its dialog is out of the way.
+    for (let i = 0; i < 100 && !/2\. /.test(seen.at(-1)); i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      seen.push(await ok('tabs', { action: 'list' }));
+    }
+    const all = seen.join('\n');
+    assert.match(all, new RegExp(`note: alert dialog "${message}" was acknowledged`));
+    assert.match(all, /note: a new tab opened and is now the current tab \(tab 2 of 2\)/);
+    assert.match(seen.at(-1), /\* 2\. /);
+    // Neither tab is stuck behind the dialog.
+    await ok('tabs', { action: 'select', index: 1 });
+    assert.match(await ok('evaluate', { expression: 'document.title' }), /^"(Popups|opener ran on)"$/);
+  });
+}
+
+test('in a shared browser, another client\'s dialog is left for that client', { skip }, async (t) => {
+  const { origin, ok, rec } = await world(t);
+  await ok('navigate', { url: `${origin}/` });
+  const other = await puppeteer.connect({ browserWSEndpoint: (await rec.resolve()).page.browser().wsEndpoint(), defaultViewport: null });
+  t.after(() => other.disconnect());
+  const theirs = await other.newPage();
+  await theirs.goto(`${origin}/`);
+  const answered = new Promise((resolve) => {
+    theirs.once('dialog', async (dialog) => {
+      // Long enough for the session to answer it first, if it were going to.
+      await new Promise((r) => setTimeout(r, 300));
+      resolve(await dialog.accept().then(() => 'answered by its own client', (e) => `already answered: ${e.message}`));
+    });
+  });
+  await theirs.click('#remove');
+  assert.equal(await answered, 'answered by its own client');
+  assert.equal(await theirs.$eval('#out', (el) => el.textContent), 'removed');
+  assert.doesNotMatch(await ok('tabs', { action: 'list' }), /note:/, 'the session saw nothing to report');
+});
+
+test('go_back within one document (pushState) is a success, not "nowhere to go"', { skip }, async (t) => {
+  const { origin, ok } = await world(t);
+  await ok('navigate', { url: `${origin}/popups` });
+  await ok('click', { selector: '#push' });
+  assert.match(await ok('go_back'), /^now at http:\/\/127\.0\.0\.1:\d+\/popups\ntitle: popped$/);
 });
 
 test('a link into a new tab is followed, and tabs can be listed, switched and closed', { skip }, async (t) => {

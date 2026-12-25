@@ -71,6 +71,22 @@ test('a headless user agent fails no_headless_ua', () => {
   assert.ok(failing(f).includes('no_headless_ua'));
 });
 
+test('Notification.permission and the Permissions API must agree, in either direction', () => {
+  const verdict = (notification, permission) => {
+    const f = linux();
+    f.page.notification = notification;
+    f.page.permission = permission;
+    return !failing(f).includes('permissions_consistency');
+  };
+  assert.equal(verdict('default', 'prompt'), true);
+  assert.equal(verdict('granted', 'granted'), true);
+  assert.equal(verdict('denied', 'denied'), true);
+  // Old headless, as sannysoft tests it, and the reverse the thirteen-check battery looked for.
+  assert.equal(verdict('denied', 'prompt'), false);
+  assert.equal(verdict('default', 'denied'), false);
+  assert.equal(verdict('default', { error: 'boom' }), false);
+});
+
 test('a page without userAgentData (an insecure origin) fails the client hints checks, not the run', () => {
   const f = linux();
   f.page.uaData = null;

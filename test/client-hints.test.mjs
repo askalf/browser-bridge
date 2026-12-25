@@ -110,6 +110,32 @@ test('a page that is gone before it answers is not an error', async () => {
   assert.equal(page.sent.length, 1);
 });
 
+test('a browser that refuses the attach is still handed back: no rejection, a log line, no override', async () => {
+  // launch.mjs awaits this right after the launch; a rejection there would
+  // leave a Chromium running that nothing owns.
+  for (const broken of [
+    (browser) => { browser.target = () => ({ createCDPSession: async () => { throw new Error('Target closed'); } }); },
+    (browser) => {
+      const { target } = browser;
+      browser.target = () => ({
+        createCDPSession: async () => {
+          const session = await target().createCDPSession();
+          session.send = async () => { throw new Error("'Target.setAutoAttach' wasn't found"); };
+          return session;
+        },
+      });
+    },
+  ]) {
+    const logs = [];
+    const browser = fakeBrowser();
+    broken(browser);
+    const applied = await createClientHints({ userAgent: UA, arch: 'x64', read: async () => BRANDS, log: (m) => logs.push(m) })(browser);
+    assert.equal(applied, null);
+    assert.match(logs.join('\n'), /could not attach to the browser's pages \(.+\)/);
+    assert.match(logs.join('\n'), /high-entropy hints stay empty/);
+  }
+});
+
 test('the brands are read once per process and reused for later browsers', async () => {
   let reads = 0;
   const apply = createClientHints({ userAgent: UA, arch: 'x64', read: async () => { reads++; return BRANDS; } });

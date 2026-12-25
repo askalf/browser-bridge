@@ -40,12 +40,12 @@ import http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import puppeteer from 'puppeteer-core';
+import puppeteer, { CDPSessionEvent } from 'puppeteer-core';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { envInt } from './launch-opts.mjs';
-import { parseKeyCombo, renderSnapshot } from './mcp-snapshot.mjs';
+import { oneLine, parseKeyCombo, quote, renderSnapshot } from './mcp-snapshot.mjs';
 
 export const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
@@ -83,11 +83,15 @@ function browserWsEndpoint(cdpUrl, sessionKey, token) {
 
 /**
  * One MCP session's connection to a browser: its first page, the console
- * lines of every page it owns, and a way to open more.
+ * lines of every page it owns, a way to open more, and the JavaScript dialogs
+ * those pages raise.
  *
  * @param {string} browserWSEndpoint  a browser-level CDP websocket URL
+ * @param {object} [hooks]
+ * @param {(dialog: {type: () => string, message: () => string, accept: (promptText?: string) => Promise<void>, dismiss: () => Promise<void>}) => void} [hooks.dialog]
+ *   called for each dialog on a page of this session; it must answer it
  */
-export async function connectSession(browserWSEndpoint) {
+export async function connectSession(browserWSEndpoint, { dialog } = {}) {
   // defaultViewport null: a page keeps the size of the browser's window.
   // Puppeteer's default emulates 800x600 on every page, which leaves the page
   // claiming a screen smaller than its own window (docs/fingerprint.md,
@@ -97,6 +101,46 @@ export async function connectSession(browserWSEndpoint) {
   // Every page this session opened or that one of its pages opened. In shared
   // mode the browser holds other clients' pages too; those are never touched.
   const pages = new Set();
+  let disposed = false;
+
+  // A page this session opened, or one opened (at any remove) by such a page.
+  // The opener chain matters: a tab is ours before puppeteer has a Page for it.
+  const owns = (session) => {
+    try {
+      const mine = new Set([...pages].map((page) => page.target()));
+      for (let target = session.target(); target; target = target.opener()) {
+        if (mine.has(target)) return true;
+      }
+    } catch { /* a session with no target yet is nobody's page */ }
+    return false;
+  };
+
+  // Dialogs are heard on the raw CDP session, not on puppeteer's Page. A new
+  // tab whose document calls alert() while it loads blocks its own renderer,
+  // puppeteer's set-up of the Page never finishes, and a listener on that
+  // Page would be added too late to ever hear the dialog: the tab, and an
+  // opener sharing its process, would hang for good. The connection reports
+  // each session before puppeteer lets its target run, so Page.enable sent
+  // from here is in place before the first script.
+  const probe = await browser.target().createCDPSession();
+  const connection = probe.connection();
+  await probe.detach().catch(() => {});
+  const onAttached = (session) => {
+    session.on('Page.javascriptDialogOpening', (event) => {
+      if (!dialog || !owns(session)) return; // in shared mode: another client's page, another client's dialog
+      const answer = (accept, promptText) => session.send('Page.handleJavaScriptDialog', { accept, promptText });
+      Promise.resolve(dialog({
+        type: () => event.type,
+        message: () => event.message,
+        accept: (promptText) => answer(true, promptText),
+        dismiss: () => answer(false),
+      })).catch(() => {});
+    });
+    // A target without a Page domain (a worker, the tab above a page) says no.
+    session.send('Page.enable').catch(() => {});
+  };
+  connection.on(CDPSessionEvent.SessionAttached, onAttached);
+
   const watch = (page) => {
     if (pages.has(page)) return;
     pages.add(page);
@@ -106,6 +150,11 @@ export async function connectSession(browserWSEndpoint) {
   };
   const newPage = async () => {
     const page = await browser.newPage();
+    // Opened while the session was closing: nothing would ever close it.
+    if (disposed) {
+      await page.close().catch(() => {});
+      throw new Error('mcp session closed');
+    }
     watch(page);
     return page;
   };
@@ -116,6 +165,8 @@ export async function connectSession(browserWSEndpoint) {
     newPage,
     watch,
     dispose: async () => {
+      disposed = true;
+      connection.off(CDPSessionEvent.SessionAttached, onAttached);
       // disconnect(), never close(): in shared mode close() would kill the
       // fleet's browser; in isolated mode the bridge reaps the session once
       // our CDP connection drops.
@@ -181,6 +232,8 @@ export function buildSessionServer(rec, connect, log) {
     if (notices.length > NOTICE_CAP) notices.shift();
   };
 
+  // Called by the connector for every dialog on a page of this session. A
+  // dialog blocks its page until it is answered, so each one is, at once.
   const answerDialog = async (dialog) => {
     const type = dialog.type();
     // Leaving the page is what a navigation asked for.
@@ -190,7 +243,7 @@ export function buildSessionServer(rec, connect, log) {
     // An alert has one button. A confirm or a prompt is a question, and
     // nobody has answered it: cancel, and say how to answer the next one.
     const accept = armed ? armed.accept : type === 'alert';
-    const what = `${type} dialog ${JSON.stringify(clip(String(dialog.message()), DIALOG_MESSAGE_CAP))}`;
+    const what = `${type} dialog ${quote(clip(String(dialog.message()), DIALOG_MESSAGE_CAP))}`;
     try {
       if (accept) await dialog.accept(armed?.promptText); else await dialog.dismiss();
     } catch { return; /* the page went away and took its dialog along */ }
@@ -226,20 +279,21 @@ export function buildSessionServer(rec, connect, log) {
           ? `the current tab closed; tab ${tabs.indexOf(current) + 1} is now the current tab`
           : 'the last tab closed; the next call opens a new one');
       });
-      page.on('dialog', answerDialog);
     }
     return tab;
   };
 
   // Lazily open the bridge connection on first tool use, so an MCP session that
   // only initializes never launches a browser.
+  // The connector is handed the dialog hook and must call it for each dialog
+  // on the session's pages: an unanswered dialog blocks its page for good.
   // A connection that finishes after the session has closed is disposed
   // rather than published, since nothing would ever dispose it later.
   rec.resolve = async () => {
     if (rec.closed) throw new Error('mcp session closed');
     if (rec.browser) return rec.browser;
     if (!rec.connecting) {
-      rec.connecting = Promise.resolve(connect(`mcp-${rec.id ?? 'pending'}`))
+      rec.connecting = Promise.resolve(connect(`mcp-${rec.id ?? 'pending'}`, { dialog: answerDialog }))
         .then(async (b) => {
           rec.connecting = null;
           if (rec.closed) {
@@ -314,7 +368,7 @@ export function buildSessionServer(rec, connect, log) {
     try {
       const page = await getPage();
       const resp = await page.goto(url, { waitUntil: waitUntil || 'load', timeout: NAV_TIMEOUT_MS });
-      return text(`navigated to ${page.url()} (status ${resp?.status?.() ?? 'n/a'})\ntitle: ${await page.title()}`);
+      return text(`navigated to ${page.url()} (status ${resp?.status?.() ?? 'n/a'})\ntitle: ${oneLine(await page.title())}`);
     } catch (e) { return errText(`navigate failed: ${e.message}`); }
   });
 
@@ -328,18 +382,16 @@ export function buildSessionServer(rec, connect, log) {
       inputSchema: {},
     }, async () => {
       const label = name.replace('browser_', '');
-      const nowhere = `there is no ${where} page in this tab's history`;
       try {
         const page = await getPage();
-        const before = page.url();
-        const resp = await page[method]({ waitUntil: 'load', timeout: NAV_TIMEOUT_MS });
-        // No response and the same URL: there was nowhere to go. (A move
-        // within one document has no response either, but the URL changes.)
-        if (!resp && page.url() === before) return errText(`${label} failed: ${nowhere}`);
-        return text(`now at ${page.url()}\ntitle: ${await page.title()}`);
+        // No response is not a failure: a move within one document
+        // (pushState, a fragment) has none.
+        await page[method]({ waitUntil: 'load', timeout: NAV_TIMEOUT_MS });
+        return text(`now at ${page.url()}\ntitle: ${oneLine(await page.title())}`);
       } catch (e) {
         // What puppeteer throws at either end of the history.
-        return errText(`${label} failed: ${/history entry/i.test(e.message) ? nowhere : e.message}`);
+        const nowhere = /history entry/i.test(e.message);
+        return errText(`${label} failed: ${nowhere ? `there is no ${where} page in this tab's history` : e.message}`);
       }
     });
   }
@@ -361,9 +413,9 @@ export function buildSessionServer(rec, connect, log) {
       nextRef = after;
       tab.refs = refs;
       return text([
-        `page: ${JSON.stringify(await tab.page.title())}`,
+        `page: ${quote(await tab.page.title())}`,
         `url: ${tab.page.url()}`,
-        body || '(the page exposes nothing to the accessibility tree)',
+        body || (omitted ? '' : '(the page exposes nothing to the accessibility tree)'),
         omitted ? `…[${omitted} more elements not shown: raise maxChars]` : '',
       ].filter(Boolean).join('\n'));
     } catch (e) { return errText(`snapshot failed: ${e.message}`); }
@@ -526,11 +578,11 @@ export function buildSessionServer(rec, connect, log) {
       const picked = await handle.evaluate(pickOptions, values);
       if (picked.error) return errText(`select_option failed: ${picked.error}`);
       if (picked.missing.length) {
-        return errText(`select_option failed: no option ${picked.missing.map((m) => JSON.stringify(m)).join(', ')}. `
-          + `Options: ${picked.offered.map((o) => JSON.stringify(o)).join(', ')}`);
+        return errText(`select_option failed: no option ${picked.missing.map(quote).join(', ')}. `
+          + `Options: ${picked.offered.map(quote).join(', ')}`);
       }
       const selected = await handle.select(...picked.values);
-      return text(`selected ${selected.map((v) => JSON.stringify(v)).join(', ')} in ${ref ?? selector}`);
+      return text(`selected ${selected.map(quote).join(', ')} in ${ref ?? selector}`);
     } catch (e) { return errText(`select_option failed: ${e.message}`); } finally { await release(handle); }
   });
 
@@ -584,7 +636,7 @@ export function buildSessionServer(rec, connect, log) {
       const lines = [];
       for (const [i, tab] of tabs.entries()) {
         const title = await Promise.resolve(tab.page.title()).catch(() => '');
-        lines.push(`${tab === current ? '*' : ' '} ${i + 1}. ${JSON.stringify(title)} ${tab.page.url()}`);
+        lines.push(`${tab === current ? '*' : ' '} ${i + 1}. ${quote(title)} ${tab.page.url()}`);
       }
       return lines.length ? `tabs (* is current):\n${lines.join('\n')}` : 'no open tabs';
     };
@@ -669,7 +721,7 @@ export function createMcpBridgeServer({
   cdpUrl = 'http://127.0.0.1:9222', token = '', path = '/mcp', connect, log = () => {},
   sessionIdleMs = 30 * 60 * 1000, maxBodyBytes = 4 * 1024 * 1024,
 } = {}) {
-  const doConnect = connect || ((key) => connectSession(browserWsEndpoint(cdpUrl, key, token)));
+  const doConnect = connect || ((key, hooks) => connectSession(browserWsEndpoint(cdpUrl, key, token), hooks));
   const sessions = new Map(); // mcpSessionId -> rec
 
   const tokenOk = (req, url) => {

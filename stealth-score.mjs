@@ -172,9 +172,10 @@ export function scoreFacts(facts) {
   // A real Chrome exposes window.chrome inside same-origin iframes; unpatched
   // old headless did not.
   add('iframe_contentwindow_chrome', p.iframeChrome === true, failed(p.iframeChrome) ? `threw: ${p.iframeChrome.error}` : `iframe chrome present=${p.iframeChrome}`);
-  // The classic headless mismatch: the Permissions API says 'denied' while
-  // Notification.permission is still 'default'.
-  add('permissions_consistency', !failed(p.permission) && !(p.notification === 'default' && p.permission === 'denied'),
+  // The two APIs read one setting, so they agree: 'default' is the Permissions
+  // API's 'prompt'. Old headless answered 'denied' from one and 'prompt' from
+  // the other, in whichever order the build got wrong.
+  add('permissions_consistency', !failed(p.permission) && (p.notification === 'default' ? 'prompt' : p.notification) === p.permission,
     failed(p.permission) ? `query threw: ${p.permission.error}` : `Notification=${p.notification}, query=${p.permission}`);
 
   // ── Coherence: one story across the page, a worker and the request ──

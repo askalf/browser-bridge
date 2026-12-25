@@ -110,21 +110,29 @@ export function createClientHints({ userAgent, arch = process.arch, read = readB
       return null;
     }
     const override = { userAgent, userAgentMetadata: metadata };
-    // A browser-level session of our own. Auto-attach reaches the pages that
-    // are already open as well as every one created later, in any browser
-    // context. Pages only: a worker takes its hints from its page, and
-    // staying attached to a service worker would keep it alive forever.
-    const session = await browser.target().createCDPSession();
-    session.on(CDPSessionEvent.SessionAttached, (page) => {
-      // A page can be gone before it answers; that is not an error.
-      page.send('Emulation.setUserAgentOverride', override).catch(() => {});
-    });
-    await session.send('Target.setAutoAttach', {
-      autoAttach: true,
-      waitForDebuggerOnStart: false,
-      flatten: true,
-      filter: [{ type: 'page', exclude: false }],
-    });
+    try {
+      // A browser-level session of our own. Auto-attach reaches the pages that
+      // are already open as well as every one created later, in any browser
+      // context. Pages only: a worker takes its hints from its page, and
+      // staying attached to a service worker would keep it alive forever.
+      const session = await browser.target().createCDPSession();
+      session.on(CDPSessionEvent.SessionAttached, (page) => {
+        // A page can be gone before it answers; that is not an error.
+        page.send('Emulation.setUserAgentOverride', override).catch(() => {});
+      });
+      await session.send('Target.setAutoAttach', {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: true,
+        filter: [{ type: 'page', exclude: false }],
+      });
+    } catch (err) {
+      // The browser is up and usable; it only lacks the override. The caller
+      // has no browser to clean up after, and must not be handed a rejection.
+      log(`client hints: could not attach to the browser's pages (${err?.message || err})`);
+      log('client hints: high-entropy hints stay empty for this browser');
+      return null;
+    }
     return metadata;
   };
 }
