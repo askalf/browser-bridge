@@ -109,6 +109,14 @@ test('buildUaMetadata: null rather than a guess when the inputs are not usable',
   assert.equal(buildUaMetadata({ ...ok, brands: [{ brand: 'Chromium' }] }), null, 'a brand with no version');
   assert.equal(buildUaMetadata({ ...ok, brands: [{ brand: 'Chromium', version: '140' }] }), null, 'brands for another major');
   assert.equal(
+    buildUaMetadata({ ...ok, brands: [{ brand: 'X', version: 'abc' }, { brand: 'Chromium', version: '156' }] }), null,
+    'a brand version that is not a number',
+  );
+  assert.equal(
+    buildUaMetadata({ ...ok, brands: [{ brand: 'X', version: '8.1' }, { brand: 'Chromium', version: '156' }] }), null,
+    'a brand version that is not a bare major',
+  );
+  assert.equal(
     buildUaMetadata({ ...ok, brands: [...NATIVE_156.brands, { brand: 'HeadlessChrome', version: '156' }] }), null,
     'never restores a headless brand',
   );

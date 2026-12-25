@@ -101,18 +101,26 @@ export async function connectSession(browserWSEndpoint, { dialog } = {}) {
   // Every page this session opened or that one of its pages opened. In shared
   // mode the browser holds other clients' pages too; those are never touched.
   const pages = new Set();
+  // The targets of those pages, and of every tab one of them opened, recorded
+  // when the target appears: a popup is ours before puppeteer has a Page for
+  // it, and stays ours while the session closes.
+  const ownedTargets = new Set();
   let disposed = false;
 
-  // A page this session opened, or one opened (at any remove) by such a page.
-  // The opener chain matters: a tab is ours before puppeteer has a Page for it.
-  const owns = (session) => {
+  // A target this session opened, or one opened (at any remove) by such a target.
+  const ownsTarget = (target) => {
     try {
-      const mine = new Set([...pages].map((page) => page.target()));
-      for (let target = session.target(); target; target = target.opener()) {
-        if (mine.has(target)) return true;
+      for (let t = target; t; t = t.opener()) {
+        if (ownedTargets.has(t)) return true;
       }
-    } catch { /* a session with no target yet is nobody's page */ }
+    } catch { /* a target that is gone is nobody's */ }
     return false;
+  };
+  const owns = (session) => {
+    try { return ownsTarget(session.target()); } catch { return false; /* no target yet: nobody's page */ }
+  };
+  const targetOfSession = (session) => {
+    try { return session.target(); } catch { return null; }
   };
 
   // Dialogs are heard on the raw CDP session, not on puppeteer's Page. A new
@@ -132,6 +140,9 @@ export async function connectSession(browserWSEndpoint, { dialog } = {}) {
       Promise.resolve(dialog({
         type: () => event.type,
         message: () => event.message,
+        // The tab the dialog is on, so an answer meant for one tab is never
+        // given to another.
+        target: () => targetOfSession(session),
         accept: (promptText) => answer(true, promptText),
         dismiss: () => answer(false),
       })).catch(() => {});
@@ -141,9 +152,30 @@ export async function connectSession(browserWSEndpoint, { dialog } = {}) {
   };
   connection.on(CDPSessionEvent.SessionAttached, onAttached);
 
+  const closeTarget = (target) => connection.send('Target.closeTarget', { targetId: target._targetId }).catch(() => {});
+  // A tab one of this session's pages opens is recorded as soon as its target
+  // exists. One that appears while the session is closing is closed, not
+  // adopted: nothing would close it later.
+  const onTargetCreated = (target) => {
+    if (target.type() !== 'page' || !ownsTarget(target)) return;
+    ownedTargets.add(target);
+    if (disposed) void closeTarget(target);
+  };
+  const onTargetDestroyed = (target) => {
+    // Kept while closing: the opener chain of a late popup runs through them.
+    if (!disposed) ownedTargets.delete(target);
+  };
+  browser.on('targetcreated', onTargetCreated);
+  browser.on('targetdestroyed', onTargetDestroyed);
+
   const watch = (page) => {
     if (pages.has(page)) return;
+    if (disposed) {
+      page.close().catch(() => {});
+      return;
+    }
     pages.add(page);
+    try { ownedTargets.add(page.target()); } catch { /* closed already */ }
     page.on('console', (m) => pushCapped(consoleBuffer, { type: m.type(), text: m.text() }));
     page.on('pageerror', (e) => pushCapped(consoleBuffer, { type: 'pageerror', text: String(e?.message || e) }));
     page.once('close', () => pages.delete(page));
@@ -170,9 +202,24 @@ export async function connectSession(browserWSEndpoint, { dialog } = {}) {
       // disconnect(), never close(): in shared mode close() would kill the
       // fleet's browser; in isolated mode the bridge reaps the session once
       // our CDP connection drops.
+      // Every tab of this session that has a target, Page or not (a popup
+      // still loading has none), recorded before the pages close and take the
+      // opener chain with them.
+      const sweep = () => {
+        for (const target of browser.targets()) {
+          if (target.type() === 'page' && ownsTarget(target)) ownedTargets.add(target);
+        }
+      };
+      sweep();
       for (const open of [...pages]) {
         try { await open.close(); } catch { /* gone */ }
       }
+      // Pages that finished opening during the closes were closed by watch;
+      // targets with no Page yet are closed here.
+      sweep();
+      await Promise.all([...ownedTargets].map((target) => closeTarget(target)));
+      browser.off('targetcreated', onTargetCreated);
+      browser.off('targetdestroyed', onTargetDestroyed);
       try { await browser.disconnect(); } catch { /* gone */ }
     },
   };
@@ -191,23 +238,54 @@ export function selectAllContent(el) {
   selection.addRange(range);
 }
 
-// Runs in the page: turn the option labels or values a caller named into the
-// values `<select>` wants, and say what was on offer when one is not there.
+// Runs in the page: find the options a caller named by label or value and
+// select exactly those option elements, or change nothing. A name that fits
+// more than one option (two options sharing a value, a label that is another
+// option's value) is refused, never resolved to one of them, and a single
+// select is never handed more than one option.
 export function pickOptions(el, wanted) {
   if (el.tagName !== 'SELECT') return { error: 'the element is not a <select>: click it, then click the option' };
   const options = [...el.options];
   const label = (o) => (o.label || o.text || '').trim();
-  const values = [];
+  const offered = options.slice(0, 30).map((o) => label(o) || o.value);
+  const picked = [];
   const missing = [];
+  const ambiguous = [];
   for (const want of wanted) {
-    const option = options.find((o) => o.value === want) || options.find((o) => label(o) === want.trim());
-    if (option) values.push(option.value); else missing.push(want);
+    const matches = options.filter((o) => o.value === want || label(o) === want.trim());
+    if (matches.length === 0) missing.push(want);
+    else if (matches.length > 1) ambiguous.push(want);
+    else if (!picked.includes(matches[0])) picked.push(matches[0]);
   }
-  return { values, missing, offered: options.slice(0, 30).map((o) => label(o) || o.value) };
+  if (missing.length || ambiguous.length) return { missing, ambiguous, offered };
+  if (!el.multiple && picked.length > 1) {
+    return { error: `the <select> takes one option and ${picked.length} different options were named` };
+  }
+  for (const o of options) if (!picked.includes(o)) o.selected = false;
+  for (const o of picked) o.selected = true;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return { selected: picked.map((o) => o.value), missing, ambiguous, offered };
 }
 
 const clip = (s, cap) => (s.length > cap ? `${s.slice(0, cap)}…` : s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// `s` rendered in at most `room` characters where it can be, clipped as far
+// as it takes.
+const fit = (s, room, render) => {
+  let out = render(s);
+  for (let n = s.length; out.length > room && n > 0;) {
+    n = Math.floor(n / 2);
+    out = render(clip(s, n));
+  }
+  return out;
+};
+const targetOfPage = (page) => {
+  try { return page.target?.() ?? null; } catch { return null; }
+};
+const isMainFrame = (page, frame) => {
+  try { return frame === page.mainFrame(); } catch { return false; }
+};
 
 export function buildSessionServer(rec, connect, log) {
   const mcp = new McpServer(
@@ -216,13 +294,17 @@ export function buildSessionServer(rec, connect, log) {
   );
 
   // ── Session state: the tabs this session owns, and what to tell the caller ──
-  const tabs = []; // { page, refs: Map<ref, accessibility node> }, in the order they opened
+  // { id, page, refs: Map<ref, accessibility node>, navigations, dialogAnswer, closing },
+  // in the order they opened
+  const tabs = [];
   let current = null;
   let opening = null;
   // Refs are numbered across the whole session and never reused, so a ref from
   // an earlier snapshot is unknown rather than some other element.
   let nextRef = 1;
-  let dialogAnswer = null; // set by browser_handle_dialog, used by the next dialog
+  // Tab numbers are the same kind of thing: a tab keeps its number while it
+  // is open, and a number whose tab is gone names nothing.
+  let nextTabId = 1;
   // Things that happened between tool calls (a tab opened, a dialog was
   // answered). They ride on the next result, whichever tool it is. Capped: a
   // page can open dialogs in a loop, and nobody may be calling.
@@ -238,17 +320,25 @@ export function buildSessionServer(rec, connect, log) {
     const type = dialog.type();
     // Leaving the page is what a navigation asked for.
     if (type === 'beforeunload') { await dialog.accept().catch(() => {}); return; }
-    const armed = dialogAnswer;
-    dialogAnswer = null;
+    // An answer is armed for one tab's document, and only a dialog from that
+    // tab uses it. A dialog from anywhere else gets the default.
+    const target = dialog.target?.() ?? null;
+    const tab = target ? tabs.find((t) => targetOfPage(t.page) === target) ?? null : null;
+    const armed = tab?.dialogAnswer ?? null;
+    if (tab) tab.dialogAnswer = null;
     // An alert has one button. A confirm or a prompt is a question, and
     // nobody has answered it: cancel, and say how to answer the next one.
     const accept = armed ? armed.accept : type === 'alert';
-    const what = `${type} dialog ${quote(clip(String(dialog.message()), DIALOG_MESSAGE_CAP))}`;
     try {
       if (accept) await dialog.accept(armed?.promptText); else await dialog.dismiss();
     } catch { return; /* the page went away and took its dialog along */ }
     const how = type === 'alert' ? 'acknowledged' : accept ? 'accepted' : 'cancelled';
-    notice(`${what} was ${how}${armed || accept ? '' : ' (call browser_handle_dialog before the action to accept the next one)'}`);
+    // The notice rides on whatever result comes next, browser_type's
+    // included, and a page can put a field's value in a dialog: it carries
+    // the type and the answer only. The message is for browser_get_console.
+    notice(`${type} dialog${tab ? ` on tab ${tab.id}` : ''} was ${how}`
+      + `${armed || accept ? '' : ' (call browser_handle_dialog before the action to accept the next one)'}`);
+    const what = `${type} dialog ${quote(clip(String(dialog.message()), DIALOG_MESSAGE_CAP))}`;
     if (rec.browser) pushCapped(rec.browser.consoleBuffer, { type: 'dialog', text: `${what} ${how}` });
   };
 
@@ -261,26 +351,53 @@ export function buildSessionServer(rec, connect, log) {
   };
 
   const adopt = (page) => {
-    const tab = { page, refs: new Map() };
+    const tab = { id: nextTabId++, page, refs: new Map(), navigations: 0, dialogAnswer: null, closing: false };
     tabs.push(tab);
     current = tab;
     // The fake pages in the unit tests have no events.
     if (typeof page.on === 'function') {
       page.on('popup', (popup) => {
-        if (!popup || tabs.some((t) => t.page === popup)) return;
+        if (!popup || rec.closed || tabs.some((t) => t.page === popup)) return;
         rec.browser?.watch?.(popup);
-        adopt(popup);
-        notice(`a new tab opened and is now the current tab (tab ${tabs.length} of ${tabs.length})`);
+        const opened = adopt(popup);
+        notice(`a new tab opened and is now the current tab (tab ${opened.id})`);
       });
       page.on('close', () => {
         const wasCurrent = current === tab;
-        if (!drop(tab) || !wasCurrent) return;
+        // A close browser_tabs asked for is reported by its own result.
+        if (!drop(tab) || tab.closing) return;
+        if (!wasCurrent) { notice(`tab ${tab.id} closed`); return; }
         notice(current
-          ? `the current tab closed; tab ${tabs.indexOf(current) + 1} is now the current tab`
+          ? `the current tab closed; tab ${current.id} is now the current tab`
           : 'the last tab closed; the next call opens a new one');
+      });
+      // Any move of the main frame, a pushState or a history step within one
+      // document included, ends the refs: the nodes they name may now show
+      // something else.
+      page.on('framenavigated', (frame) => {
+        if (!isMainFrame(page, frame)) return;
+        tab.navigations++;
+        tab.refs = new Map();
+      });
+      // An armed dialog answer is for the document it was armed on.
+      page.on('framenavigatednewdocument', (frame) => {
+        if (isMainFrame(page, frame)) tab.dialogAnswer = null;
       });
     }
     return tab;
+  };
+
+  // Close a tab and only then forget it: a close that fails leaves the tab
+  // listed, so the caller can find it and try again.
+  const closeTab = async (tab) => {
+    tab.closing = true;
+    try {
+      await tab.page.close();
+    } catch (e) {
+      tab.closing = false;
+      throw e;
+    }
+    drop(tab);
   };
 
   // Lazily open the bridge connection on first tool use, so an MCP session that
@@ -343,7 +460,10 @@ export function buildSessionServer(rec, connect, log) {
 
   const handleForRef = async (tab, ref) => {
     const node = tab.refs.get(ref);
-    if (!node) throw new Error(`unknown ref ${JSON.stringify(ref)}: refs come from the latest browser_snapshot of the current tab`);
+    if (!node) {
+      throw new Error(`unknown ref ${JSON.stringify(ref)}: refs come from the latest browser_snapshot of the current tab `
+        + 'and end when its page navigates');
+    }
     const handle = await Promise.resolve(node.elementHandle()).catch(() => null);
     if (!handle) throw new Error(`ref ${ref} is no longer on the page: take a new browser_snapshot`);
     return handle;
@@ -408,13 +528,25 @@ export function buildSessionServer(rec, connect, log) {
   }, async ({ maxChars }) => {
     try {
       const tab = await currentTab();
+      const cap = maxChars || CONTENT_CAP;
+      const navigations = tab.navigations;
       const tree = await tab.page.accessibility.snapshot({ interestingOnly: true, includeIframes: true });
-      const { text: body, refs, nextRef: after, omitted } = renderSnapshot(tree, { firstRef: nextRef, maxChars: maxChars || CONTENT_CAP });
+      const title = String(await tab.page.title());
+      const url = String(tab.page.url());
+      // maxChars covers the title and URL too: each gets at most a quarter of
+      // it, and the tree the rest.
+      const head = `page: ${fit(title, Math.floor(cap / 4), quote)}\nurl: ${fit(url, Math.floor(cap / 4), oneLine)}`;
+      const { text: body, refs, nextRef: after, omitted } = renderSnapshot(tree, {
+        firstRef: nextRef, maxChars: Math.max(0, cap - head.length - 1),
+      });
       nextRef = after;
+      // A tree read across a navigation describes no one page: publish none of it.
+      if (tab.navigations !== navigations) {
+        return errText('snapshot failed: the page navigated while it was read; take a new browser_snapshot');
+      }
       tab.refs = refs;
       return text([
-        `page: ${quote(await tab.page.title())}`,
-        `url: ${tab.page.url()}`,
+        head,
         body || (omitted ? '' : '(the page exposes nothing to the accessibility tree)'),
         omitted ? `…[${omitted} more elements not shown: raise maxChars]` : '',
       ].filter(Boolean).join('\n'));
@@ -581,8 +713,11 @@ export function buildSessionServer(rec, connect, log) {
         return errText(`select_option failed: no option ${picked.missing.map(quote).join(', ')}. `
           + `Options: ${picked.offered.map(quote).join(', ')}`);
       }
-      const selected = await handle.select(...picked.values);
-      return text(`selected ${selected.map(quote).join(', ')} in ${ref ?? selector}`);
+      if (picked.ambiguous.length) {
+        return errText(`select_option failed: ${picked.ambiguous.map(quote).join(', ')} names more than one option; `
+          + `nothing was changed. Give a label or value only one option has. Options: ${picked.offered.map(quote).join(', ')}`);
+      }
+      return text(`selected ${picked.selected.map(quote).join(', ')} in ${ref ?? selector}`);
     } catch (e) { return errText(`select_option failed: ${e.message}`); } finally { await release(handle); }
   });
 
@@ -618,8 +753,13 @@ export function buildSessionServer(rec, connect, log) {
       promptText: z.string().optional().describe('Text to enter when the dialog is a prompt'),
     },
   }, async ({ accept, promptText }) => {
-    dialogAnswer = { accept, promptText };
-    return text(`the next dialog will be ${accept ? 'accepted' : 'cancelled'}`);
+    try {
+      // For the current tab's current document only: a dialog from another
+      // tab, or after this page has navigated away, gets the default.
+      const tab = await currentTab();
+      tab.dialogAnswer = { accept, promptText };
+      return text(`the next dialog on tab ${tab.id} will be ${accept ? 'accepted' : 'cancelled'}`);
+    } catch (e) { return errText(`handle_dialog failed: ${e.message}`); }
   });
 
   tool('browser_tabs', {
@@ -634,9 +774,9 @@ export function buildSessionServer(rec, connect, log) {
   }, async ({ action, index, url }) => {
     const list = async () => {
       const lines = [];
-      for (const [i, tab] of tabs.entries()) {
+      for (const tab of tabs) {
         const title = await Promise.resolve(tab.page.title()).catch(() => '');
-        lines.push(`${tab === current ? '*' : ' '} ${i + 1}. ${quote(title)} ${tab.page.url()}`);
+        lines.push(`${tab === current ? '*' : ' '} ${tab.id}. ${quote(title)} ${tab.page.url()}`);
       }
       return lines.length ? `tabs (* is current):\n${lines.join('\n')}` : 'no open tabs';
     };
@@ -647,20 +787,20 @@ export function buildSessionServer(rec, connect, log) {
         const tab = adopt(await b.newPage());
         if (url) await tab.page.goto(url, { waitUntil: 'load', timeout: NAV_TIMEOUT_MS });
       } else if (action === 'select' || (action === 'close' && index !== undefined)) {
-        const tab = tabs[(index ?? 0) - 1];
+        // By the number the tab was listed with, never by position: a tab
+        // that closed in between must not shift another into its place.
+        const tab = tabs.find((t) => t.id === index);
         if (!tab) return errText(`tabs failed: there is no tab ${index ?? ''}`.trimEnd() + `\n${await list()}`);
         if (action === 'select') {
           current = tab;
           await tab.page.bringToFront?.();
         } else {
-          drop(tab);
-          await tab.page.close();
+          await closeTab(tab);
         }
       } else if (action === 'close') {
         const tab = current;
         if (!tab) return errText('tabs failed: no open tabs');
-        drop(tab);
-        await tab.page.close();
+        await closeTab(tab);
       }
       return text(await list());
     } catch (e) { return errText(`tabs failed: ${e.message}`); }

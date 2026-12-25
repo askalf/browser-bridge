@@ -23,11 +23,11 @@ Through 0.8.0 the bridge picked one of five user agents per session: Windows, ma
 
 The CDP override that was meant to keep `navigator.platform` in step with the user agent does not survive on a page a client opens: it is gone after the page's first real navigation, and a worker never has it. A script that patches the value instead can be found by the page. So the claim could not be backed, and a user agent that contradicts the platform is the first thing a detector checks. It also decided what a site served: a deployment whose seed picked the Pixel got the mobile site in a desktop window.
 
-Telling the truth has nothing to lose. The page, its workers, its frames and the request headers agree because nothing is overridden, for every client, from the first byte.
+Telling the truth has less to lose. The page, its workers, its frames and the request headers agree because nothing claims another machine: the user agent comes from a launch flag, present from the first byte, and the one CDP override (below) restores values the flag blanks rather than inventing any.
 
 ## What differs from the native browser
 
-One word. `chromium --headless` reports `HeadlessChrome/<major>.0.0.0` in its user agent; the bridge launches with `--user-agent` set to the same string with `Chrome` in its place. Everything else a site can read is what this Chromium reports about itself.
+Three things, all set at launch, plus one per-page override. `chromium --headless` reports `HeadlessChrome/<major>.0.0.0` in its user agent; the bridge launches with `--user-agent` set to the same string with `Chrome` in its place. Flags also give it a screen as large as its window and a pointer that can hover, which native headless lacks. Because of the user-agent flag, the high-entropy client hints are put back on every page by a CDP override; service workers do not get it and report empty high-entropy hints. Everything else a site can read is what this Chromium reports about itself.
 
 There are no evasion scripts. New-headless Chromium is the real browser without a window: plugins, `window.chrome`, the permissions API and `navigator.webdriver` (false, with `--disable-blink-features=AutomationControlled`) are native. Launch flags cover what headless mode gets wrong:
 

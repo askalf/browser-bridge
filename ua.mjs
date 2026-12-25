@@ -106,6 +106,9 @@ export function buildUaMetadata({ brands, fullVersion, arch = process.arch }) {
   if (!Array.isArray(brands) || brands.length === 0 || !fullVersion) return null;
   const clean = brands.filter((b) => b && typeof b.brand === 'string' && typeof b.version === 'string');
   if (clean.length !== brands.length || clean.some((b) => /headless/i.test(b.brand))) return null;
+  // A low-entropy brand version is a bare major; anything else could not
+  // become a four-part full version.
+  if (clean.some((b) => !/^\d{1,5}$/.test(b.version))) return null;
   const major = fullVersion.split('.')[0];
   // The browser's own brands carry its major; the GREASE brand carries a
   // made-up one (8, 24, 99).

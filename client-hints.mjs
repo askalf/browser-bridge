@@ -33,7 +33,12 @@
  *     every other auto-attacher, puppeteer's included.
  *
  * stealth-score.mjs checks `client_hints_complete` on a client's page, so a
- * Chromium or puppeteer release that changes any of this fails CI.
+ * Chromium or puppeteer release that drops the override costs that check and
+ * lowers the score by one. That alone stays above the battery's default
+ * floor (total minus one) and does not fail the stealth job. The battery
+ * does not test which override wins either; test/client-hints.browser.test.mjs
+ * covers the first document and a client's own user agent winning, where a
+ * Chrome is available.
  */
 
 import { CDPSessionEvent } from 'puppeteer-core';

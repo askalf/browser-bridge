@@ -143,6 +143,23 @@ export function osFromClientHint(platform) {
 const isMobileUa = (ua) => /Mobile|Android|iPhone|iPad|iPod/.test(String(ua ?? ''));
 const chromeMajorOf = (ua) => /(?:Chrome|CriOS)\/(\d+)\./.exec(String(ua ?? ''))?.[1] ?? null;
 const unquote = (v) => String(v ?? '').replace(/^"|"$/g, '');
+
+/**
+ * The brand list of a `Sec-CH-UA` header (`"Chromium";v="156", ...`) as
+ * `brand v version` entries, sorted; null when the header is absent or is not
+ * a brand list. Pure.
+ */
+export function parseSecChUa(header) {
+  if (typeof header !== 'string' || header.trim() === '') return null;
+  const entries = [];
+  for (const part of header.split(/,(?=\s*")/)) {
+    const m = /^\s*"((?:[^"\\]|\\.)*)"\s*;\s*v\s*=\s*"([^"]*)"\s*$/.exec(part);
+    if (!m) return null;
+    entries.push(`${m[1]} v${m[2]}`);
+  }
+  return entries.sort();
+}
+const brandEntries = (brands) => (Array.isArray(brands) ? brands.map((b) => `${b?.brand} v${b?.version}`).sort() : null);
 const failed = (v) => v !== null && typeof v === 'object' && 'error' in v;
 
 /**
@@ -209,6 +226,7 @@ export function scoreFacts(facts) {
     ['userAgent', w.userAgent, p.userAgent], ['platform', w.platform, p.platform],
     ['languages', w.languages, p.languages], ['hardwareConcurrency', w.hardwareConcurrency, p.hardwareConcurrency],
     ['deviceMemory', w.deviceMemory, p.deviceMemory], ['userAgentData.platform', w.uaData?.platform, d?.platform],
+    ['userAgentData.mobile', w.uaData?.mobile, d?.mobile],
   ].filter(([, a, b]) => !same(a, b)).map(([k, a, b]) => `${k}: worker ${JSON.stringify(a)}, page ${JSON.stringify(b)}`);
   add('worker_matches_page', workerDiff.length === 0, workerDiff.length ? workerDiff.join('; ') : 'user agent, platform, languages, cores, memory and hints agree');
 
@@ -217,7 +235,16 @@ export function scoreFacts(facts) {
     ['sec-ch-ua-platform', unquote(h['sec-ch-ua-platform']), d?.platform],
     ['sec-ch-ua-mobile', h['sec-ch-ua-mobile'], d ? (d.mobile ? '?1' : '?0') : undefined],
   ].filter(([, a, b]) => a !== b).map(([k, a, b]) => `${k}: header ${JSON.stringify(a)}, page ${JSON.stringify(b)}`);
-  if (h && /headless/i.test(h['sec-ch-ua'] ?? '')) headerDiff.push(`sec-ch-ua names a headless brand: ${h['sec-ch-ua']}`);
+  if (h) {
+    // The header's brands and versions are the page's, entry for entry; a
+    // missing or unreadable header disagrees.
+    const header = parseSecChUa(h['sec-ch-ua']);
+    const page = d ? brandEntries(d.brands) : null;
+    if (!header || !page || !same(header, page)) {
+      headerDiff.push(`sec-ch-ua: header ${JSON.stringify(h['sec-ch-ua'] ?? null)}, page ${JSON.stringify(page)}`);
+    }
+    if (/headless/i.test(h['sec-ch-ua'] ?? '')) headerDiff.push(`sec-ch-ua names a headless brand: ${h['sec-ch-ua']}`);
+  }
   add('headers_match_page', headerDiff.length === 0, headerDiff.length ? headerDiff.join('; ') : 'user-agent and sec-ch-ua headers agree with the page');
 
   // A desktop has a pointer that can hover; a phone has a touch screen.

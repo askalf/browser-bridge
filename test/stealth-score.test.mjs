@@ -15,7 +15,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  scoreFacts, osFromUserAgent, platformFitsOs, osFromClientHint, badgeColor, COLLECT, BATTERY_URL,
+  scoreFacts, osFromUserAgent, platformFitsOs, osFromClientHint, badgeColor, COLLECT, BATTERY_URL, parseSecChUa,
 } from '../stealth-score.mjs';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/stealth-facts-${name}.json`, import.meta.url), 'utf8'));
@@ -99,12 +99,15 @@ test('a page without userAgentData (an insecure origin) fails the client hints c
 test('a headless brand in the client hints fails client_hints_match_ua', () => {
   const f = linux();
   f.page.uaData.brands.push({ brand: 'HeadlessChrome', version: '156' });
-  assert.deepEqual(failing(f), ['client_hints_match_ua']);
+  // The request's Sec-CH-UA no longer lists the page's brands either.
+  assert.deepEqual(failing(f), ['client_hints_match_ua', 'headers_match_page']);
 });
 
 test('client hints for another major fail client_hints_match_ua', () => {
   const f = linux();
   f.page.uaData.brands = [{ brand: 'Chromium', version: '140' }, { brand: 'Not:A-Brand', version: '8' }];
+  assert.deepEqual(failing(f), ['client_hints_match_ua', 'headers_match_page']);
+  f.request['sec-ch-ua'] = '"Chromium";v="140", "Not:A-Brand";v="8"';
   assert.deepEqual(failing(f), ['client_hints_match_ua']);
 });
 
@@ -148,6 +151,42 @@ test('request headers that disagree with the page fail headers_match_page', () =
   const none = linux();
   none.request = null;
   assert.deepEqual(failing(none), ['headers_match_page']);
+});
+
+test('a Sec-CH-UA header that is missing or lists other brands or versions fails headers_match_page', () => {
+  for (const value of [undefined, '', '"Not:A-Brand";v="8", "Chromium";v="140"', '"Chromium";v="156"', 'garbage']) {
+    const f = linux();
+    if (value === undefined) delete f.request['sec-ch-ua']; else f.request['sec-ch-ua'] = value;
+    assert.deepEqual(failing(f), ['headers_match_page'], JSON.stringify(value));
+  }
+  // The same brands in another order agree.
+  const reordered = linux();
+  reordered.request['sec-ch-ua'] = '"Chromium";v="156", "Not:A-Brand";v="8"';
+  assert.deepEqual(failing(reordered), []);
+});
+
+test('a worker whose client hints say mobile fails worker_matches_page', () => {
+  const f = linux();
+  f.worker.uaData.mobile = true;
+  const r = scoreFacts(f).find((x) => x.name === 'worker_matches_page');
+  assert.equal(r.pass, false);
+  assert.match(r.detail, /userAgentData\.mobile/);
+});
+
+test('a header on another Chromium and a mobile worker together cost two checks', () => {
+  const f = linux();
+  f.request['sec-ch-ua'] = '"Not:A-Brand";v="8", "Chromium";v="140"';
+  f.worker.uaData.mobile = true;
+  assert.deepEqual(failing(f), ['worker_matches_page', 'headers_match_page']);
+  assert.equal(scoreFacts(f).filter((r) => r.pass).length, 18);
+});
+
+test('parseSecChUa reads a brand list and refuses what is not one', () => {
+  assert.deepEqual(parseSecChUa('"Not:A-Brand";v="8", "Chromium";v="156"'), ['Chromium v156', 'Not:A-Brand v8']);
+  assert.deepEqual(parseSecChUa('" Not A;Brand";v="99", "Chromium";v="156"'), [' Not A;Brand v99', 'Chromium v156']);
+  assert.equal(parseSecChUa(undefined), null);
+  assert.equal(parseSecChUa(''), null);
+  assert.equal(parseSecChUa('Chromium 156'), null);
 });
 
 test('a desktop with no hover-capable pointer fails input_matches_form_factor', () => {

@@ -41,7 +41,7 @@ export function fuzz(data) {
     if (m === null) continue;
     if (m.brands.some((b) => /headless/i.test(b.brand))) throw new Error('buildUaMetadata kept a headless brand');
     if (m.fullVersionList.length !== m.brands.length) throw new Error('buildUaMetadata lost a brand from the full version list');
-    if (m.fullVersionList.some((b) => !/^\d+(\.\d+){3}$/.test(b.version) && !/\.0\.0\.0$/.test(b.version))) {
+    if (m.fullVersionList.some((b) => !/^\d+(\.\d+){3}$/.test(b.version))) {
       throw new Error('buildUaMetadata produced a malformed full version');
     }
   }

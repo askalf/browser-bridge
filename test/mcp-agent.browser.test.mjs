@@ -173,17 +173,39 @@ test('a ref does not outlive its snapshot or its page', { skip }, async (t) => {
   assert.match(gone.text, /is no longer on the page: take a new browser_snapshot/);
 });
 
+test('a pushState that keeps every node still ends the refs', { skip }, async (t) => {
+  const { origin, ok, call, refOf } = await world(t);
+  await ok('navigate', { url: `${origin}/popups` });
+  const push = refOf(await ok('snapshot'), /button "Push state"/);
+  await ok('evaluate', { expression: 'history.pushState({}, "", "/popups?record=2"), 1' });
+  assert.equal(await ok('evaluate', { expression: '!!document.getElementById("push")' }), 'true', 'the node is still there');
+  const r = await call('click', { ref: push });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /unknown ref "e\d+"/);
+});
+
+test('a submit that echoes the field in a dialog does not put the value in the result', { skip }, async (t) => {
+  const { ok } = await world(t);
+  await ok('navigate', {
+    url: 'data:text/html,<form onsubmit="alert(\'you typed \' + document.getElementById(\'pw\').value); return false"><input id="pw"></form>',
+  });
+  const typed = await ok('type', { selector: '#pw', text: 'hunter2-secret', submit: true });
+  const later = await ok('tabs', { action: 'list' });
+  assert.doesNotMatch(typed + later, /hunter2/);
+  assert.match(typed + later, /note: alert dialog on tab 1 was acknowledged/);
+});
+
 test('a dialog never hangs the session: cancelled by default, accepted when armed', { skip }, async (t) => {
   const { origin, ok, out } = await world(t);
   await ok('navigate', { url: `${origin}/` });
 
   const cancelled = await ok('click', { selector: '#remove' });
-  assert.match(cancelled, /note: confirm dialog "Remove the item\?" was cancelled \(call browser_handle_dialog before the action to accept the next one\)/);
+  assert.match(cancelled, /note: confirm dialog on tab 1 was cancelled \(call browser_handle_dialog before the action to accept the next one\)/);
   assert.equal(await out(), '"kept"');
 
-  assert.equal(await ok('handle_dialog', { accept: true }), 'the next dialog will be accepted');
+  assert.equal(await ok('handle_dialog', { accept: true }), 'the next dialog on tab 1 will be accepted');
   const accepted = await ok('click', { selector: '#remove' });
-  assert.match(accepted, /note: confirm dialog "Remove the item\?" was accepted$/);
+  assert.match(accepted, /note: confirm dialog on tab 1 was accepted$/);
   assert.equal(await out(), '"removed"');
 
   // The answer was for one dialog only.
@@ -191,7 +213,7 @@ test('a dialog never hangs the session: cancelled by default, accepted when arme
   assert.equal(await out(), '"kept"');
 
   const alert = await ok('click', { selector: '#hello' });
-  assert.match(alert, /note: alert dialog "Saved" was acknowledged$/);
+  assert.match(alert, /note: alert dialog on tab 1 was acknowledged$/);
   assert.equal(await out(), '"alert closed"');
   assert.match(await ok('get_console'), /\[dialog\] alert dialog "Saved" acknowledged/);
 });
@@ -215,8 +237,10 @@ for (const [how, selector, message] of [
       seen.push(await ok('tabs', { action: 'list' }));
     }
     const all = seen.join('\n');
-    assert.match(all, new RegExp(`note: alert dialog "${message}" was acknowledged`));
-    assert.match(all, /note: a new tab opened and is now the current tab \(tab 2 of 2\)/);
+    assert.match(all, /note: alert dialog (on tab \d+ )?was acknowledged/);
+    assert.doesNotMatch(all, new RegExp(message), 'a dialog\'s message stays out of tool results');
+    assert.match(await ok('get_console'), new RegExp(`\\[dialog\\] alert dialog "${message}" acknowledged`));
+    assert.match(all, /note: a new tab opened and is now the current tab \(tab 2\)/);
     assert.match(seen.at(-1), /\* 2\. /);
     // Neither tab is stuck behind the dialog.
     await ok('tabs', { action: 'select', index: 1 });
@@ -256,7 +280,7 @@ test('a link into a new tab is followed, and tabs can be listed, switched and cl
   await ok('navigate', { url: `${origin}/` });
 
   const clicked = await ok('click', { selector: 'a[target=_blank]' });
-  assert.match(clicked, /note: a new tab opened and is now the current tab \(tab 2 of 2\)/);
+  assert.match(clicked, /note: a new tab opened and is now the current tab \(tab 2\)/);
   await ok('wait_for', { text: 'Help centre' });
   assert.match(await ok('snapshot'), /^page: "Help"/);
 
