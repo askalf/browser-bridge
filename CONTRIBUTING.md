@@ -52,11 +52,7 @@ Every PR must pass these checks to merge:
 - `docker-build` — builds the image and runs a **boot smoke** (the container
   must actually start and reach "stealth Chromium running")
 - `hygiene`: no em dash in added text, and no model identity or attribution
-  trailer in the PR's commits or its description. Run `npm run hygiene` before
-  pushing. A cloud coding session's GitHub proxy appends a credit line to every
-  description the session writes, which fails this check while the PR is open;
-  `pr-description-footer.yml` takes the line off within the hour once the PR is
-  closed and ten minutes quiet, or at once when dispatched with the PR number.
+  trailer in the PR's commits. Run `npm run hygiene` before pushing.
 - `analyze (javascript-typescript)` — **CodeQL** static analysis
 - `stealth` — the bot-detection battery, run when you touch the browser/launch
   files; **fails if the stealth score drops below the floor**
