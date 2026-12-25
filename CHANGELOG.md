@@ -12,6 +12,8 @@ time, rename that heading to `## [X.Y.Z] - YYYY-MM-DD`, push a tag
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
 ### Added
 
 - `browser_snapshot` (MCP): the page as its accessibility tree, one line per element with its role, name, state and a ref. `browser_click` and `browser_type` take a `ref` in place of a `selector`, so an agent acts on what it read with no selector to guess; an element inside an iframe has a ref like any other. Refs are numbered across the session and never reused: one from an earlier snapshot is refused, not resolved to another element. Everything a page controls in the output is a JSON string, so an element's name cannot forge a line.
