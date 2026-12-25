@@ -45,9 +45,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    # Our own script on its own triggers, a schedule and a dispatch, never pull request code: on
-    # our runner. A fork repository has no browser-bridge-exec runners, so there it runs on GitHub's.
-    runs-on: ${{ github.repository == 'askalf/browser-bridge' && fromJSON('["self-hosted","browser-bridge-exec"]') || 'ubuntu-latest' }}
+    # A schedule or a dispatch here runs on browser-bridge-exec; a fork repository has no such
+    # runners and runs on GitHub's. The expression is the one every own-code job here uses, which
+    # the fleet-status self-test reads.
+    runs-on: ${{ (github.repository != 'askalf/browser-bridge' || github.event.pull_request && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && 'ubuntu-latest' || fromJSON('["self-hosted","browser-bridge-exec"]') }}
     timeout-minutes: 5
     steps:
       - name: Fetch the script
