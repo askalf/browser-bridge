@@ -9,8 +9,8 @@
  *   - isolation is hard (separate processes) — no client sees or closes
  *     another's targets;
  *   - a client calling browser.close() only kills its own session;
- *   - stealth is preserved because each session is launched through the same
- *     puppeteer-extra stealth config (the launcher is injected below).
+ *   - every session presents the same browser, because each is launched
+ *     through the same options and flags (the launcher is injected below).
  *
  * The proxy stays a transparent byte-pipe: it just routes each connection to
  * the internal port of that session's browser. No CDP frame parsing.
