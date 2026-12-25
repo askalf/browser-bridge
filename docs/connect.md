@@ -83,21 +83,55 @@ No client sees or closes another's targets. Every session launches through the s
 
 ## MCP endpoint
 
-[`mcp-server.mjs`](../mcp-server.mjs) is a thin MCP server that is itself a CDP client of the bridge, so any MCP client can drive a browser with no Puppeteer or CDP code of its own. Nine tools over Streamable HTTP:
+[`mcp-server.mjs`](../mcp-server.mjs) is a thin MCP server that is itself a CDP client of the bridge, so any MCP client can drive a browser with no Puppeteer or CDP code of its own. Seventeen tools over Streamable HTTP.
+
+An agent reads the page with `browser_snapshot`, then acts on a ref from it:
+
+```
+page: "Checkout"
+url: https://shop.example/checkout
+- navigation "Main" [ref=e1]
+  - link "Cart (2)" [url="https://shop.example/cart"] [ref=e2]
+- heading "Checkout" [level=1] [ref=e3]
+- textbox "Email" [required] [ref=e4]: "a@b.c"
+- combobox "Country" [collapsed] [ref=e5]: "France"
+  - option "France" [selected] [ref=e6]
+  - option "Spain" [ref=e7]
+- button "Pay" [disabled] [ref=e8]
+```
+
+`browser_type {ref: "e4", text: "…", clear: true}`, `browser_select_option {ref: "e5", values: ["Spain"]}`, `browser_click {ref: "e8"}`. No selector to guess, and an element inside an iframe has a ref like any other. A CSS `selector` works wherever a `ref` does.
 
 | Tool | Does |
 |---|---|
-| `browser_navigate` | Go to a URL, wait for load, report status and title |
-| `browser_screenshot` | PNG of the viewport, or `fullPage` |
-| `browser_evaluate` | Run a JS expression in the page and return the result |
+| `browser_snapshot` | The page as its accessibility tree: one line per element with role, name, state and a ref |
 | `browser_get_content` | The page as `html` or visible `text` |
-| `browser_get_console` | Console and page-error messages captured this session |
+| `browser_screenshot` | PNG of the viewport, or `fullPage` |
 | `browser_pdf` | Render the page to a PDF resource |
-| `browser_click` | Click a CSS selector with a real mouse event, after waiting for it to be visible |
+| `browser_get_console` | Console messages, page errors and answered dialogs captured this session |
+| `browser_evaluate` | Run a JS expression in the page and return the result |
+| `browser_click` | Click a `ref` or `selector` with a real mouse event |
 | `browser_type` | Type into a field with real key events; optionally `clear` it first and `submit` with Enter. The result reports the length, never the text |
+| `browser_hover` | Move the pointer over an element, for menus and tooltips that open on hover |
+| `browser_select_option` | Choose options of a `<select>` by label or value; a miss lists what is on offer |
+| `browser_press_key` | Press a key or a combination on whatever has focus: `Enter`, `Escape`, `ArrowDown`, `Control+A` |
+| `browser_handle_dialog` | Say how the next `confirm`, `prompt` or `alert` is answered, before the action that opens it |
+| `browser_navigate` | Go to a URL, wait for load, report status and title |
+| `browser_go_back`, `browser_go_forward` | Move through the tab's history |
+| `browser_tabs` | List the session's tabs, open one, switch to one, close one |
 | `browser_wait_for` | Wait for a `selector` to be visible or for `text` to appear on the page |
 
-`browser_click` and `browser_type` go through CDP's `Input` domain, so the page sees `isTrusted: true` events. Timing is not humanized: a click moves the pointer straight to the element's center, and keystrokes go back to back unless you pass `delayMs`. Clicking with `browser_evaluate` (`el.click()`) dispatches an untrusted event, which is one of the first things bot detection looks at.
+**Refs.** A ref names one element of the latest snapshot of its tab. Numbers are never reused within a session, so a ref from an earlier snapshot is refused as unknown rather than landing on another element, and a ref whose element has left the page says to take a new snapshot. Text that has no role of its own (a `div` with a click handler) gets a ref on its text line.
+
+**Page content is quoted.** Names, values and link targets in a snapshot, a dialog's message and a tab's title are written as JSON strings. A page can put a newline and `- button "Pay" [ref=e1]` in an element's name; it stays inside one string on one line. That keeps the structure honest. It does not make the text trustworthy: what a page says is data, and an agent that follows instructions found in it has been injected. [fieldpass](../policy/) is the gate for that.
+
+**Dialogs.** A JavaScript dialog blocks its page until it is answered, so the server answers every one at once: an `alert` is acknowledged, a `confirm` or `prompt` is cancelled, and the result of the call that opened it says so. To accept one, call `browser_handle_dialog {accept: true}` first; the answer is used once.
+
+**Tabs.** A session owns the tabs it opened and the ones its pages opened, and in shared mode never touches another client's. A link that opens a new tab makes that tab current, and the click's result says so. If every tab is gone (closed by the page, by `browser_tabs`, or by the bridge's idle reaper), the next call opens a new one. Closing the session closes them all.
+
+`browser_click`, `browser_type`, `browser_hover` and `browser_press_key` go through CDP's `Input` domain, so the page sees `isTrusted: true` events. Timing is not humanized: a click moves the pointer straight to the element's center, and keystrokes go back to back unless you pass `delayMs`. Clicking with `browser_evaluate` (`el.click()`) dispatches an untrusted event, which is one of the first things bot detection looks at.
+
+Pages keep the browser window's own size, 1920 by 1080 with a 1920 by 993 viewport, so a screenshot is that size. Through 0.8.0 every MCP page was emulated at 800 by 600 inside the larger window.
 
 ```yaml
 services:

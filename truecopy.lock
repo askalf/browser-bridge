@@ -4,8 +4,8 @@
     "browser-bridge": {
       "source": "mcp/browser-bridge.json",
       "kind": "mcp",
-      "hash": "ad6ec3bf4d65a7fd94f63b95c90bd91adba28c1e7af5df835783d219010bbbfa",
-      "scannedAt": "2026-09-27T00:36:27.629Z",
+      "hash": "aef4fee8448e3f75f282c1f309ad8abb961645b31b6e33b73a4208f62b3846ca",
+      "scannedAt": "2026-12-25T06:19:49.164Z",
       "verdict": "clean",
       "findings": 0,
       "detection": {
@@ -13,14 +13,22 @@
         "version": "0.7.5"
       },
       "parts": {
-        "browser_click": "fb09aeccce18e6c543ebcc57c29724aa8f99d13d3be94c53c525f0237d951cc7",
+        "browser_click": "f55124e506532c21924f64930a2d472e3dd0b915a3d63aa155d64cb9d0da7012",
         "browser_evaluate": "e209afceafcf9d2f0cd68cdf57747d5da15c456ec7fee9315780ef89fea5d539",
         "browser_get_console": "af1154ef4fc9509f0f6be79d750a68fb0c1a100abc772b10c9b6ca2fec9af793",
         "browser_get_content": "1772664d4341b7643e0b3c20179eb0cc39f1d2b4a7e5844f0d2996b302534124",
-        "browser_navigate": "4c5410d0fa4b074346cb6459f78d41062bd9c6bd161f5dde7a28e3f9d7e5544f",
+        "browser_go_back": "cf4f33983647aed87b664ad0a6d0d1a8baa958aab303c504b7d07772828a726e",
+        "browser_go_forward": "a984a539b1dd6fb6ea8f2fabb6c13e1a040f09bcedba02c61d80bd4f8c83fad0",
+        "browser_handle_dialog": "e63b3c386217e4fd200fcd8df84572d95816c412aaedd1b9a54f9ddc192deb54",
+        "browser_hover": "75580ff64a37a75f88c2d3f7623d0820c491a0241299f987e4b0bc165781eeb1",
+        "browser_navigate": "a13ffd6e7a85fd58fb1980509d8825aa2bdbde8f76449ebf8b356ff27dc15237",
         "browser_pdf": "0f1533db005feae1abfa5209a33ef32e8771faf35420e4bd08e692aa85674d51",
+        "browser_press_key": "dfda09d23e11f7a4704f9af3002d4754255f07e94444fc7b5a3ec149c77e8641",
         "browser_screenshot": "16c379073e24f8405427431fab62a843bce9d5a4129167bd7e821bd31ee892e7",
-        "browser_type": "d619289098e13fbb6468fb9b043fa7c9e8e0a8a83e7c7b81dec646f3abaa343b",
+        "browser_select_option": "b4cb7ca1df43c172c6c7c7def78110716140fa5c4a909c74ed3df644419a49c0",
+        "browser_snapshot": "40d452eb55a24fd4c6378353f93473bcaedae7135ad98578ad1efba93d60b97a",
+        "browser_tabs": "c45d550d8b992f58daa38e94cbd3f27f87d9e1ea97ba679da49c837050af53bd",
+        "browser_type": "530e03511104f4ed046adaedcaba3d1239bf5b518c3a89468eee01bce95923e4",
         "browser_wait_for": "4c5a1bfc50fd7013f6bfa0f2f3d59103606652fa70571564a39e7a6cda865d16",
         "(manifest)": "bd5ce93ea67c5ac1f1b20d5e75f0670743afbc25a9baa8199414d52e07ffcf8d"
       }

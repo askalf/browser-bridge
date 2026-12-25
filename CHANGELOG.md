@@ -12,6 +12,12 @@ time, rename that heading to `## [X.Y.Z] - YYYY-MM-DD`, push a tag
 
 ## [Unreleased]
 
+### Added
+
+- `browser_snapshot` (MCP): the page as its accessibility tree, one line per element with its role, name, state and a ref. `browser_click` and `browser_type` take a `ref` in place of a `selector`, so an agent acts on what it read with no selector to guess; an element inside an iframe has a ref like any other. Refs are numbered across the session and never reused: one from an earlier snapshot is refused, not resolved to another element. Everything a page controls in the output is a JSON string, so an element's name cannot forge a line.
+- Seven more MCP tools, seventeen in all: `browser_hover`, `browser_select_option` (by label or value), `browser_press_key` (a key or a combination such as `Control+A`), `browser_go_back`, `browser_go_forward`, `browser_tabs` (list, new, select, close) and `browser_handle_dialog`. [`docs/connect.md`](docs/connect.md) has the table.
+- An MCP session follows a link into a new tab: the tab becomes current and the click's result says so. Closing the session closes every tab it opened, and in shared mode no other client's.
+
 ### Changed
 
 - The bridge presents one user agent: Chrome on Linux at the installed Chromium's version, which is what it is. It used to pick one of six (Windows, macOS, Linux, Pixel, iPhone) from `BROWSER_SESSION_ID`, and no pick was backed by the browser: `navigator.platform` stayed `Linux x86_64` on every page a client opened and in every worker, the client hints went blank or named a platform no Chrome sends, and a phone user agent ran in a 1920 pixel window with no touch screen. The Linux entry of the pool was rewritten to Windows before launch, so the logged user agent was not the one sent. A deployment whose seed picked the Pixel was served mobile sites. **A site that keys a logged-in session to the user agent sees it change on the first run after this update** (unless the seed already picked Chrome on Windows, the platform changes too); expect a re-login or a security prompt where a site does that. [`docs/fingerprint.md`](docs/fingerprint.md) has the measurements.
@@ -20,6 +26,8 @@ time, rename that heading to `## [X.Y.Z] - YYYY-MM-DD`, push a tag
 - The high-entropy client hints (`Sec-CH-UA-Arch`, `-Bitness`, `-Full-Version-List`, `getHighEntropyValues()`) carry what this Chromium reports about itself. `--user-agent` blanks them; `client-hints.mjs` puts them back on every page before its first navigation, without pausing the page.
 - `stealth-score.mjs` runs twenty checks, up from thirteen. The seven new ones compare one answer with another: user agent against `navigator.platform`, against the client hints, against a worker, against the request headers, against the pointer, and the screen against the window. The 0.8.0 image scores 15 or 16 of them depending on the user agent it picked; this one scores 20. `--facts <file>` writes what was read, and `test/stealth-score.test.mjs` scores facts captured from both images.
 - `FALLBACK_CHROME_MAJOR`, used only when `chromium --version` cannot be read, is 156 (was 140).
+- MCP pages keep the browser window's size (1920x1080, viewport 1920x993), so a screenshot is that size. They used to be emulated at 800x600 inside the larger window, which is the mismatch `screen_contains_window` checks for.
+- `browser_click` and `browser_type` (MCP): `selector` is optional, and exactly one of `ref` or `selector` is required. A call that passes `selector` works as before.
 
 ### Removed
 
@@ -28,6 +36,8 @@ time, rename that heading to `## [X.Y.Z] - YYYY-MM-DD`, push a tag
 
 ### Fixed
 
+- A JavaScript dialog no longer hangs an MCP session. An `alert()` used to block the page with nothing to answer it, so the call that opened it and every call after it never returned. Dialogs are answered at once (an alert acknowledged, a confirm or prompt cancelled unless `browser_handle_dialog` said otherwise) and reported on the result.
+- An MCP session whose page is closed under it gets a new tab on the next call. In shared mode the bridge reaps a page after `BRIDGE_MAX_IDLE_MS` (15 minutes) without a navigation, and the session then failed every call until it was reopened.
 - A client's own user agent takes effect whichever way the client attaches. Chromium applies the user-agent override of the CDP session that attached last, and the launcher set its override from a session attached after a Playwright client's, so `browser.newContext({ userAgent })` and Playwright's device descriptors kept the bridge's user agent. The bridge now attaches to every page first.
 
 ### Security
