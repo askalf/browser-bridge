@@ -1,40 +1,42 @@
 /**
- * User-agent pool for the stealth browser.
+ * The identity the browser presents: its user-agent string and its UA client
+ * hints.
  *
- * The advertised Chrome major is derived from the ACTUAL installed Chromium at
- * startup — not hardcoded — so it can never drift from the browser that renders
- * the page. A UA whose major disagrees with the real engine is itself a
- * high-signal bot tell, and a hardcoded pool reintroduces that mismatch every
- * time the image's Chromium moves (the pool had been pinned to Chrome 132 while
- * the image ships Debian's current Chromium). Deriving it structurally removes
- * the rot instead of deferring it to the next manual bump.
+ * The bridge says what it is, a desktop Chrome on Linux, and nothing else.
+ * It used to rotate through a pool that also claimed Windows, macOS, Android
+ * and iOS, with CDP overrides to back the claim up. They could not: a page
+ * opened by a client lost the `navigator.platform` override on its first real
+ * navigation, a worker never had it, and no override gives a 1920x1080
+ * desktop window a touch screen. So five sessions in five said one operating
+ * system in the user agent and Linux everywhere else, which is the mismatch
+ * detectors look for first. Telling the truth needs no override that can be
+ * lost: the page, its workers and the request headers agree because nothing
+ * is patched. A client that wants another device emulates it itself
+ * (Playwright's device descriptors, puppeteer's `page.emulate`), where the
+ * user agent, viewport and touch move together.
  *
- * Everything here is pure (or dependency-injected), so it's unit-tested without
- * a real Chromium.
+ * Two things still need stating, both about headless mode rather than about
+ * the machine. The native user agent says `HeadlessChrome`, so the launcher
+ * passes `--user-agent` without it. And a browser launched with that flag
+ * answers the high-entropy client hints (architecture, bitness, full version
+ * list) with empty strings, which no real Chrome does, so the launcher
+ * restores them per page with the values this browser would have reported
+ * (see `buildUaMetadata`).
+ *
+ * The Chrome major comes from the installed Chromium at startup, never from a
+ * constant, so the user agent cannot drift from the engine that renders the
+ * page.
+ *
+ * Everything here is pure or dependency-injected, so it is unit-tested
+ * without a real Chromium.
  */
 
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
-// {M} is replaced with the detected Chromium major. Latest Chrome stable
-// across the major desktop and mobile platforms (Chrome on iOS reports CriOS).
-export const UA_TEMPLATES = [
-  // Windows 10
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{M}.0.0.0 Safari/537.36',
-  // macOS
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{M}.0.0.0 Safari/537.36',
-  // Linux
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{M}.0.0.0 Safari/537.36',
-  // Android (Pixel 8)
-  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{M}.0.0.0 Mobile Safari/537.36',
-  // iOS (Chrome on iPhone reports as CriOS)
-  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/{M}.0.0.0 Mobile/15E148 Safari/604.1',
-];
-
-// Used ONLY when `chromium --version` can't be read or parsed — launch must
+// Used ONLY when `chromium --version` can't be read or parsed: launch must
 // never fail over UA detection. Keep roughly aligned with the Debian stable
 // Chromium the image installs so the fallback isn't itself a stale mismatch.
-export const FALLBACK_CHROME_MAJOR = 140;
+export const FALLBACK_CHROME_MAJOR = 156;
 
 /**
  * Extract the Chrome/Chromium major from a `--version` string. Pure. Returns
@@ -46,10 +48,14 @@ export function parseChromeMajor(versionOutput) {
   return m ? Number(m[1]) : null;
 }
 
-/** Build the concrete UA pool for a given Chrome major. Pure. */
-export function buildUaPool(major) {
-  const M = String(major);
-  return UA_TEMPLATES.map((t) => t.split('{M}').join(M));
+/**
+ * Extract the full four-part version (`156.0.8078.159`) from a `--version`
+ * line or a CDP product string (`HeadlessChrome/156.0.8078.159`). Pure.
+ * Returns null if there is none; each part is at most 5 digits.
+ */
+export function parseChromeVersion(text) {
+  const m = /(?<![\d.])(\d{1,5}\.\d{1,5}\.\d{1,5}\.\d{1,5})(?![\d.])/.exec(String(text ?? ''));
+  return m ? m[1] : null;
 }
 
 /**
@@ -68,16 +74,59 @@ export function detectChromeMajor(chromePath, exec = execFileSync) {
 }
 
 /**
- * Deterministically pick a UA from `pool` for a session: the same session id
- * keeps a stable fingerprint across reconnects, while different sessions spread
- * across the pool so one UA doesn't dominate a target's logs. Pure given
- * (pool, sessionId, fallbackSeed); `fallbackSeed` is used when no session id.
+ * The user agent Chrome on Linux reports for this major: the native headless
+ * one with `HeadlessChrome` read as `Chrome`. The platform token is the same
+ * on every Linux architecture, and the minor version is zeroed, because that
+ * is what Chrome's reduced user agent does. Pure.
  */
-export function pickUa(pool, sessionId, fallbackSeed) {
-  const seed = sessionId && sessionId.length > 0 ? sessionId : fallbackSeed;
-  const digest = createHash('sha256').update(seed).digest();
-  // A 32-bit slice is plenty of entropy for a small pool; modulo bias is far
-  // below anything observable.
-  const idx = digest.readUInt32BE(0) % pool.length;
-  return pool[idx];
+export function buildUserAgent(major) {
+  return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+}
+
+/**
+ * The UA client hints metadata for `Emulation.setUserAgentOverride`: what
+ * this Chromium reports on Linux when it is not launched with `--user-agent`.
+ * Nothing here is a claim about another machine; it puts back what the flag
+ * blanks.
+ *
+ * `brands` is read from the running browser (`navigator.userAgentData.brands`)
+ * so the GREASE entry is whatever this Chromium build generates. The full
+ * version list is the same brands with full versions: the browser's own for
+ * its real brands, and `<major>.0.0.0` for the GREASE one, as Chromium does.
+ *
+ * Pure. Returns null when the inputs are not usable (no brands, no full
+ * version), in which case the launcher sets no override.
+ *
+ * @param {object} o
+ * @param {{brand: string, version: string}[]} o.brands  the browser's own low-entropy brands
+ * @param {string|null} o.fullVersion  the browser's four-part version
+ * @param {string} [o.arch]  Node's `process.arch` for the machine the browser runs on
+ */
+export function buildUaMetadata({ brands, fullVersion, arch = process.arch }) {
+  if (!Array.isArray(brands) || brands.length === 0 || !fullVersion) return null;
+  const clean = brands.filter((b) => b && typeof b.brand === 'string' && typeof b.version === 'string');
+  if (clean.length !== brands.length || clean.some((b) => /headless/i.test(b.brand))) return null;
+  const major = fullVersion.split('.')[0];
+  // The browser's own brands carry its major; the GREASE brand carries a
+  // made-up one (8, 24, 99).
+  if (!clean.some((b) => b.version === major)) return null;
+  return {
+    brands: clean.map((b) => ({ brand: b.brand, version: b.version })),
+    // CDP calls this field deprecated, and it is still the only one that
+    // fills `uaFullVersion`.
+    fullVersion,
+    fullVersionList: clean.map((b) => ({
+      brand: b.brand,
+      version: b.version === major ? fullVersion : `${b.version}.0.0.0`,
+    })),
+    platform: 'Linux',
+    // Chrome on Linux reports an empty platform version.
+    platformVersion: '',
+    architecture: /^arm/.test(arch) ? 'arm' : 'x86',
+    bitness: '64',
+    model: '',
+    mobile: false,
+    wow64: false,
+    formFactors: ['Desktop'],
+  };
 }

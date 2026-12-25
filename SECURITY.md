@@ -39,13 +39,13 @@ By default browser-bridge runs Chromium **without authentication on the CDP port
 - Container escape from the running Chromium / Node process.
 - Privilege escalation past the non-root `browser` user inside the image.
 - The `--proxy-server` plumbing leaking traffic outside the configured proxy.
-- Stealth-evasion regressions that make every container immediately fingerprintable as automation (in cases where evasion is the documented behavior).
+- Stealth regressions that make every container immediately fingerprintable as automation: anything the browser says about itself that contradicts the rest (see `docs/fingerprint.md`).
 - Supply-chain issues in the Docker image build (e.g. unpinned base image hashes).
 
 ## Out of scope
 
-- Bot detection by individual sites. Stealth evasions are a moving target; sites may identify our fingerprint over time.
-- Vulnerabilities in upstream Chromium, puppeteer-extra, or the Debian packages — please report those upstream.
+- Bot detection by individual sites. The bridge presents as what it is, a Chrome on Linux in a datacenter, and a site may decline that.
+- Vulnerabilities in upstream Chromium, puppeteer, or the Debian packages: please report those upstream.
 - The known posture of "CDP is unauthenticated unless `BRIDGE_TOKEN` is set"; bind to a private network.
 - In isolated mode, a named session key (`?session=<key>`) is a bearer capability: anyone who can reach the bridge and knows the key gets that session's browser. Use unguessable keys, and `BRIDGE_TOKEN` on any shared network.
 - Resource exhaustion via large pages — bound by your host's RAM and `--shm-size` settings.

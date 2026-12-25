@@ -25,7 +25,7 @@ Back to the [README](../README.md).
 | `BRIDGE_MCP_PATH` | `/mcp` | *(mcp-server.mjs)* Request path for the MCP endpoint. |
 | `BRIDGE_CDP_URL` | `http://127.0.0.1:9222` | *(mcp-server.mjs)* The bridge the MCP server connects to. |
 | `BRIDGE_MCP_SESSION_IDLE_MS` | `1800000` | *(mcp-server.mjs)* Close an MCP session, and its browser connection, after this long with no request in flight. Covers clients that exit without sending `DELETE`. |
-| `BROWSER_SESSION_ID` | unset | *(shared)* Seed for the user-agent pick, so a restarted container keeps the same UA. Unset = a new pick per process. |
+| `BROWSER_SESSION_ID` | unset | Ignored, and logged as such when set. Through 0.8.0 it seeded a pick from a pool of user agents; every session now presents the same one ([Fingerprint](fingerprint.md)). |
 | `BRIDGE_STEALTH_FLOOR` | battery size - 1 | *(stealth-score.mjs)* Minimum number of passing checks; below it the script exits non-zero. A non-integer value is an error. |
 | `BRIDGE_STEALTH_OUT` | `stealth.json` | *(stealth-score.mjs)* Where the stealth score JSON is written. |
 | `PUPPETEER_EXECUTABLE_PATH` | `/usr/bin/chromium` | Chromium binary. Rarely overridden. |

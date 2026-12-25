@@ -12,6 +12,24 @@ time, rename that heading to `## [X.Y.Z] - YYYY-MM-DD`, push a tag
 
 ## [Unreleased]
 
+### Changed
+
+- The bridge presents one user agent: Chrome on Linux at the installed Chromium's version, which is what it is. It used to pick one of six (Windows, macOS, Linux, Pixel, iPhone) from `BROWSER_SESSION_ID`, and no pick was backed by the browser: `navigator.platform` stayed `Linux x86_64` on every page a client opened and in every worker, the client hints went blank or named a platform no Chrome sends, and a phone user agent ran in a 1920 pixel window with no touch screen. The Linux entry of the pool was rewritten to Windows before launch, so the logged user agent was not the one sent. A deployment whose seed picked the Pixel was served mobile sites. **A site that keys a logged-in session to the user agent sees it change on the first run after this update** (unless the seed already picked Chrome on Windows, the platform changes too); expect a re-login or a security prompt where a site does that. [`docs/fingerprint.md`](docs/fingerprint.md) has the measurements.
+- `BROWSER_SESSION_ID` is ignored, and the launcher says so when it is set.
+- The launch flags give the browser a 1920x1080 screen (headless reports 800x600, smaller than its own window) and a pointer that can hover (headless reports none, which fails `(hover: hover)` and gets a site's touch styles). The launcher no longer emulates puppeteer's 800x600 viewport on the pages it holds.
+- The high-entropy client hints (`Sec-CH-UA-Arch`, `-Bitness`, `-Full-Version-List`, `getHighEntropyValues()`) carry what this Chromium reports about itself. `--user-agent` blanks them; `client-hints.mjs` puts them back on every page before its first navigation, without pausing the page.
+- `stealth-score.mjs` runs twenty checks, up from thirteen. The seven new ones compare one answer with another: user agent against `navigator.platform`, against the client hints, against a worker, against the request headers, against the pointer, and the screen against the window. The 0.8.0 image scores 15 or 16 of them depending on the user agent it picked; this one scores 20. `--facts <file>` writes what was read, and `test/stealth-score.test.mjs` scores facts captured from both images.
+- `FALLBACK_CHROME_MAJOR`, used only when `chromium --version` cannot be read, is 156 (was 140).
+
+### Removed
+
+- `puppeteer-extra`, `puppeteer-extra-plugin-stealth` and `puppeteer-extra-plugin-user-data-dir`, and 22 packages they pulled in. New-headless Chromium passes every check the plugin's evasions were for without them, and the scripts the plugin injected were themselves something a page could find. The launcher drives `puppeteer-core` directly.
+- `buildUaPool` and `pickUa` from `ua.mjs`.
+
+### Fixed
+
+- A client's own user agent takes effect whichever way the client attaches. Chromium applies the user-agent override of the CDP session that attached last, and the launcher set its override from a session attached after a Playwright client's, so `browser.newContext({ userAgent })` and Playwright's device descriptors kept the bridge's user agent. The bridge now attaches to every page first.
+
 ### Security
 
 - `policy/`: `node-html-parser` resolves to 9.0.20, which moves `css-select` to 7 and so `css-what` to 8.1.0. The three `css-what` advisories (deeply nested selectors that overflow the parser or the serializer call stack, and raw structural delimiters accepted and re-emitted in selectors) are fixed only in 8.x, and `css-select` 5, which 9.0.10 asked for, takes `css-what` 6. The range in `policy/package.json` (`^9.0.1`) already allowed it, so only the lockfile changes.
