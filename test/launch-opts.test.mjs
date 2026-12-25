@@ -16,7 +16,7 @@ test('buildLaunchOptions — profile is an option, never an arg', () => {
   assert.equal(
     o.args.some((a) => a.startsWith('--user-data-dir')),
     false,
-    'a --user-data-dir arg would be shadowed by the one puppeteer injects for the stealth plugin (#56)'
+    'a --user-data-dir arg next to the option is two flags, and Chromium may take the wrong one (#56)'
   );
 });
 
@@ -44,6 +44,12 @@ test('buildLaunchOptions — keeps the automation flag suppressed', () => {
   assert.deepEqual(o.ignoreDefaultArgs, ['--enable-automation']);
   assert.equal(o.headless, true);
   assert.equal(o.executablePath, '/usr/bin/chromium');
+});
+
+test('buildLaunchOptions: never emulates a viewport on the pages clients open', () => {
+  // puppeteer's default (800x600) would be applied by the launcher to every
+  // client's page, under whatever the client itself asked for.
+  assert.equal(buildLaunchOptions(base).defaultViewport, null);
 });
 
 test('buildLaunchOptions — rejects a --user-data-dir smuggled in via commonArgs', () => {

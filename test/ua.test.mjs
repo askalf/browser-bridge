@@ -1,14 +1,15 @@
 /**
- * Unit tests for ua.mjs — the UA pool is derived from the ACTUAL installed
- * Chromium, so these pin the parsing/building/selection logic without a real
- * browser (detection uses an injected exec stub). Run with `node --test test/`.
+ * Unit tests for ua.mjs: the user agent and client hints are derived from the
+ * ACTUAL installed Chromium, so these pin the parsing and building logic
+ * without a real browser (detection uses an injected exec stub). Run with
+ * `node --test test/`.
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseChromeMajor, buildUaPool, detectChromeMajor, pickUa,
-  UA_TEMPLATES, FALLBACK_CHROME_MAJOR,
+  parseChromeMajor, parseChromeVersion, detectChromeMajor, buildUserAgent, buildUaMetadata,
+  FALLBACK_CHROME_MAJOR,
 } from '../ua.mjs';
 
 // ── parseChromeMajor ────────────────────────────────────────────────
@@ -35,22 +36,90 @@ test('parseChromeMajor — unparseable input returns null', () => {
   assert.equal(parseChromeMajor(undefined), null);
 });
 
-// ── buildUaPool ─────────────────────────────────────────────────────
+// ── parseChromeVersion ──────────────────────────────────────────────
 
-test('buildUaPool — substitutes the major into every template', () => {
-  const pool = buildUaPool(140);
-  assert.equal(pool.length, UA_TEMPLATES.length);
-  for (const ua of pool) {
-    assert.ok(!ua.includes('{M}'), 'no unreplaced placeholder');
-    assert.ok(/(Chrome|CriOS)\/140\.0\.0\.0/.test(ua), `major present: ${ua}`);
-    assert.ok(!/\/132\./.test(ua), 'no stale 132');
-  }
-  // Covers the desktop + mobile platforms.
-  assert.ok(pool.some((u) => u.includes('Windows NT 10.0')));
-  assert.ok(pool.some((u) => u.includes('Macintosh')));
-  assert.ok(pool.some((u) => u.includes('Linux x86_64')));
-  assert.ok(pool.some((u) => u.includes('Android')));
-  assert.ok(pool.some((u) => u.includes('iPhone') && u.includes('CriOS')));
+test('parseChromeVersion: the four-part version from a --version line or a CDP product', () => {
+  assert.equal(parseChromeVersion('Chromium 156.0.8078.159 built on Debian GNU/Linux 13 (trixie)'), '156.0.8078.159');
+  assert.equal(parseChromeVersion('HeadlessChrome/156.0.8078.159'), '156.0.8078.159');
+  assert.equal(parseChromeVersion('Chrome/159.0.8154.112'), '159.0.8154.112');
+});
+
+test('parseChromeVersion: anything else is null', () => {
+  assert.equal(parseChromeVersion('Chrome/156.0.0'), null, 'three parts');
+  assert.equal(parseChromeVersion('1.2.3.4.5'), null, 'five parts');
+  assert.equal(parseChromeVersion(`${'9'.repeat(400)}.0.1.2`), null, 'a digit run longer than a version part');
+  assert.equal(parseChromeVersion(''), null);
+  assert.equal(parseChromeVersion(undefined), null);
+});
+
+// ── buildUserAgent ──────────────────────────────────────────────────
+
+test('buildUserAgent: the native headless user agent with Headless removed, nothing else', () => {
+  // What `chromium --headless` reports for itself in the 156 image.
+  const native = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36';
+  assert.equal(buildUserAgent(156), native.replace('HeadlessChrome', 'Chrome'));
+});
+
+test('buildUserAgent: one user agent, a desktop one, for any major', () => {
+  const ua = buildUserAgent(140);
+  assert.match(ua, /Chrome\/140\.0\.0\.0 Safari\/537\.36$/);
+  assert.doesNotMatch(ua, /Headless|Mobile|Android|iPhone|Windows|Macintosh/);
+});
+
+// ── buildUaMetadata ─────────────────────────────────────────────────
+
+// getHighEntropyValues() from the image's Chromium 156 launched WITHOUT
+// --user-agent: the values the flag blanks and buildUaMetadata restores.
+const NATIVE_156 = {
+  architecture: 'x86', bitness: '64', mobile: false, model: '', platform: 'Linux', platformVersion: '',
+  uaFullVersion: '156.0.8078.159', wow64: false, formFactors: ['Desktop'],
+  brands: [{ brand: 'Not:A-Brand', version: '8' }, { brand: 'Chromium', version: '156' }],
+  fullVersionList: [{ brand: 'Not:A-Brand', version: '8.0.0.0' }, { brand: 'Chromium', version: '156.0.8078.159' }],
+};
+
+test('buildUaMetadata: reproduces what Chromium 156 reports natively on Linux', () => {
+  const m = buildUaMetadata({ brands: NATIVE_156.brands, fullVersion: '156.0.8078.159', arch: 'x64' });
+  const { fullVersion, ...rest } = m;
+  const { uaFullVersion, ...native } = NATIVE_156;
+  assert.deepEqual(rest, native);
+  assert.equal(fullVersion, uaFullVersion, 'CDP fills uaFullVersion from fullVersion');
+});
+
+test('buildUaMetadata: keeps the order and the GREASE brand the browser generated', () => {
+  // Chrome for Testing 159 orders and spells them differently from 156.
+  const brands = [{ brand: 'Chromium', version: '159' }, { brand: 'Not/A)Brand', version: '8' }];
+  const m = buildUaMetadata({ brands, fullVersion: '159.0.8154.112', arch: 'x64' });
+  assert.deepEqual(m.brands, brands);
+  assert.deepEqual(m.fullVersionList, [
+    { brand: 'Chromium', version: '159.0.8154.112' },
+    { brand: 'Not/A)Brand', version: '8.0.0.0' },
+  ]);
+});
+
+test('buildUaMetadata: an arm64 machine reports arm', () => {
+  assert.equal(buildUaMetadata({ brands: NATIVE_156.brands, fullVersion: '156.0.8078.159', arch: 'arm64' }).architecture, 'arm');
+  assert.equal(buildUaMetadata({ brands: NATIVE_156.brands, fullVersion: '156.0.8078.159', arch: 'x64' }).architecture, 'x86');
+});
+
+test('buildUaMetadata: null rather than a guess when the inputs are not usable', () => {
+  const ok = { brands: NATIVE_156.brands, fullVersion: '156.0.8078.159', arch: 'x64' };
+  assert.equal(buildUaMetadata({ ...ok, brands: null }), null);
+  assert.equal(buildUaMetadata({ ...ok, brands: [] }), null);
+  assert.equal(buildUaMetadata({ ...ok, fullVersion: null }), null);
+  assert.equal(buildUaMetadata({ ...ok, brands: [{ brand: 'Chromium' }] }), null, 'a brand with no version');
+  assert.equal(buildUaMetadata({ ...ok, brands: [{ brand: 'Chromium', version: '140' }] }), null, 'brands for another major');
+  assert.equal(
+    buildUaMetadata({ ...ok, brands: [{ brand: 'X', version: 'abc' }, { brand: 'Chromium', version: '156' }] }), null,
+    'a brand version that is not a number',
+  );
+  assert.equal(
+    buildUaMetadata({ ...ok, brands: [{ brand: 'X', version: '8.1' }, { brand: 'Chromium', version: '156' }] }), null,
+    'a brand version that is not a bare major',
+  );
+  assert.equal(
+    buildUaMetadata({ ...ok, brands: [...NATIVE_156.brands, { brand: 'HeadlessChrome', version: '156' }] }), null,
+    'never restores a headless brand',
+  );
 });
 
 // ── detectChromeMajor (injected exec) ───────────────────────────────
@@ -71,28 +140,4 @@ test('detectChromeMajor — falls back when the binary throws (never fails launc
 test('detectChromeMajor — falls back when output is unparseable', () => {
   const exec = () => 'garbage output';
   assert.equal(detectChromeMajor('/usr/bin/chromium', exec), FALLBACK_CHROME_MAJOR);
-});
-
-// ── pickUa ──────────────────────────────────────────────────────────
-
-test('pickUa — deterministic per session id, stable across calls', () => {
-  const pool = buildUaPool(140);
-  const a = pickUa(pool, 'session-xyz', 'seed');
-  const b = pickUa(pool, 'session-xyz', 'seed');
-  assert.equal(a, b, 'same session id → same UA');
-  assert.ok(pool.includes(a));
-});
-
-test('pickUa — different sessions can select different UAs (spread)', () => {
-  const pool = buildUaPool(140);
-  const picks = new Set();
-  for (let i = 0; i < 50; i++) picks.add(pickUa(pool, `session-${i}`, 'seed'));
-  assert.ok(picks.size > 1, 'the pool is actually exercised across sessions');
-});
-
-test('pickUa — falls back to the seed when no session id', () => {
-  const pool = buildUaPool(140);
-  const viaEmpty = pickUa(pool, '', 'fixed-seed');
-  const viaFixed = pickUa(pool, 'fixed-seed', 'ignored');
-  assert.equal(viaEmpty, viaFixed, 'empty session id hashes the fallback seed');
 });

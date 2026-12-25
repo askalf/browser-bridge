@@ -7,17 +7,15 @@ import path from 'node:path';
 //
 // Why this exists: the profile directory MUST be passed as puppeteer's
 // `userDataDir` *option*, never as a `--user-data-dir` entry in `args`.
-// puppeteer-extra-plugin-user-data-dir (a dependency of the stealth
-// plugin) reads `options.userDataDir` in its beforeLaunch hook; when it
-// finds nothing it mints its own temp profile, writes the stealth profile
-// files there, and puppeteer turns that into a second --user-data-dir
-// flag. With the flag present twice the plugin's directory is the one
-// Chromium uses and ours is silently ignored — observed both locally on
-// Chromium 150 and on the deployed 0.3.3 container, where
-// /home/browser/data sat empty while /tmp/puppeteer_dev_profile-* held the
-// real profile. The flag ORDER differed between those two environments and
-// the plugin won regardless, so don't reason about this as first- or
-// last-wins; just never emit the flag twice. See #56.
+// puppeteer reads the option and, when it finds nothing, mints a temp
+// profile of its own and passes that as --user-data-dir. With the flag
+// present twice the temp directory is the one Chromium uses and ours is
+// silently ignored: observed both locally on Chromium 150 and on the
+// deployed 0.3.3 container, where /home/browser/data sat empty while
+// /tmp/puppeteer_dev_profile-* held the real profile. The flag ORDER
+// differed between those two environments and the temp profile won
+// regardless, so don't reason about this as first- or last-wins; just
+// never emit the flag twice. See #56.
 // ════════════════════════════════════════════════════════════════════
 
 /**
@@ -29,7 +27,7 @@ import path from 'node:path';
  * @param {number} o.debugPort       --remote-debugging-port (0 = ephemeral)
  * @param {string} o.userDataDir     profile directory; passed as an OPTION
  * @param {string} o.userAgent       UA override for this browser
- * @returns {{headless: true, executablePath: string, userDataDir: string, args: string[], ignoreDefaultArgs: string[]}}
+ * @returns {{headless: true, executablePath: string, userDataDir: string, defaultViewport: null, args: string[], ignoreDefaultArgs: string[]}}
  */
 export function buildLaunchOptions({ chromePath, commonArgs, debugPort, userDataDir, userAgent }) {
   if (!userDataDir) throw new Error('buildLaunchOptions: userDataDir is required');
@@ -54,6 +52,11 @@ export function buildLaunchOptions({ chromePath, commonArgs, debugPort, userData
     headless: true,
     executablePath: chromePath,
     userDataDir,
+    // The launcher holds a puppeteer Page for every page a client opens, and
+    // puppeteer's default is to emulate an 800x600 viewport on each one. null
+    // leaves a client's page at the real window size until the client says
+    // otherwise.
+    defaultViewport: null,
     args,
     ignoreDefaultArgs: ['--enable-automation'],
   };

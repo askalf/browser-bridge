@@ -3,8 +3,8 @@ name: stealth-score
 # Continuously proves the headline stealth claim: build the image, run it, and
 # drive it through the bot-detection battery in stealth-score.mjs as an ordinary
 # CDP client. Publishes the score as a shields.io endpoint badge (on the `badges`
-# branch) and FAILS the job if the score drops below the floor — so a
-# puppeteer-extra or Chromium bump that regresses stealth is caught in public.
+# branch) and FAILS the job if the score drops below the floor, so a
+# puppeteer or Chromium bump that regresses stealth is caught in public.
 
 on:
   schedule:
@@ -17,6 +17,7 @@ on:
       - 'session-broker.mjs'
       - 'launch-opts.mjs'
       - 'ua.mjs'
+      - 'client-hints.mjs'
       - 'profile-lock.mjs'
       - 'proxy-auth-relay.mjs'
       - 'Dockerfile'
@@ -31,6 +32,7 @@ on:
       - 'session-broker.mjs'
       - 'launch-opts.mjs'
       - 'ua.mjs'
+      - 'client-hints.mjs'
       - 'profile-lock.mjs'
       - 'proxy-auth-relay.mjs'
       - 'Dockerfile'

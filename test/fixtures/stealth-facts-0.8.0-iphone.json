@@ -1,0 +1,88 @@
+{
+  "page": {
+    "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/156.0.0.0 Mobile/15E148 Safari/604.1",
+    "platform": "Linux x86_64",
+    "webdriver": false,
+    "vendor": "Google Inc.",
+    "languages": [
+      "en-US",
+      "en"
+    ],
+    "language": "en-US",
+    "hardwareConcurrency": 4,
+    "deviceMemory": 16,
+    "maxTouchPoints": 0,
+    "plugins": 5,
+    "pluginsTag": "[object PluginArray]",
+    "mimeTypes": 2,
+    "chromeType": "object",
+    "automationGlobals": false,
+    "iframeChrome": true,
+    "notification": "default",
+    "permission": "prompt",
+    "uaData": {
+      "platform": "Mac OS X",
+      "mobile": false,
+      "brands": [
+        {
+          "brand": " Not A;Brand",
+          "version": "99"
+        },
+        {
+          "brand": "Chromium",
+          "version": "156"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "156"
+        }
+      ]
+    },
+    "highEntropy": {
+      "architecture": "x86",
+      "bitness": "",
+      "fullVersionList": [],
+      "uaFullVersion": "156.0.8078.159"
+    },
+    "hover": false,
+    "pointerFine": false,
+    "screen": [
+      800,
+      600,
+      800,
+      600
+    ],
+    "outer": [
+      1920,
+      1078
+    ],
+    "inner": [
+      1920,
+      993
+    ]
+  },
+  "worker": {
+    "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/156.0.0.0 Mobile/15E148 Safari/604.1",
+    "platform": "Linux x86_64",
+    "languages": [
+      "en-US",
+      "en"
+    ],
+    "hardwareConcurrency": 4,
+    "deviceMemory": 16,
+    "uaData": {
+      "platform": "Mac OS X",
+      "mobile": false
+    }
+  },
+  "webgl": "unavailable",
+  "request": {
+    "accept-language": "en-US,en;q=0.9",
+    "upgrade-insecure-requests": "1",
+    "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/156.0.0.0 Mobile/15E148 Safari/604.1",
+    "sec-ch-ua": "\" Not A;Brand\";v=\"99\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": "\"Mac OS X\"",
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+  }
+}

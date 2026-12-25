@@ -1,6 +1,15 @@
 /**
  * browser-bridge launcher — stealth Chromium + proxy-fronted CDP.
  *
+ * Stealth here means the browser is a real Chrome that says one consistent
+ * thing about itself, not a headless one with its tells patched over in
+ * JavaScript. New-headless Chromium already is a real Chrome (plugins,
+ * window.chrome, permissions, all native), so the launcher adds no evasion
+ * scripts. It sets launch flags for the few things headless mode gets wrong
+ * (the user agent's `HeadlessChrome`, a pointer that cannot hover, a screen
+ * smaller than the window) and restores the UA client hints the user-agent
+ * flag blanks. stealth-score.mjs measures the result from a client's side.
+ *
  * Two session models, chosen by BRIDGE_SESSION_MODE:
  *
  *   shared   (default) — one Chromium; every CDP client connects to the same
@@ -47,46 +56,43 @@
  *   BRIDGE_MAX_IDLE_MS          — shared: reap any page idle this long. Default
  *                                 900000 (15m), measured from last navigation.
  *   BRIDGE_MAX_PAGES            — shared: hard page-count cap. Default 25.
- *   BROWSER_SESSION_ID          — caller-supplied UA seed (shared mode; in
- *                                 isolated mode the per-session key seeds the UA).
+ *   BROWSER_SESSION_ID          : ignored. It seeded a pick from a pool of
+ *                                 user agents; there is one user agent now
+ *                                 (see ua.mjs).
  */
 
 import http from 'node:http';
-import puppeteer from 'puppeteer-extra';
-import StealthPlugin from 'puppeteer-extra-plugin-stealth';
+import puppeteer from 'puppeteer-core';
 import { createCdpProxy } from './cdp-proxy.mjs';
 import { createSessionBroker } from './session-broker.mjs';
-import { detectChromeMajor, buildUaPool, pickUa } from './ua.mjs';
+import { detectChromeMajor, buildUserAgent } from './ua.mjs';
+import { createClientHints } from './client-hints.mjs';
 import { buildLaunchOptions, envInt, envFlag, makeIsolatedLauncher, exitOnListenFailure } from './launch-opts.mjs';
 import { clearStaleSingletonLock } from './profile-lock.mjs';
 import { parseProxyUrl, startAuthRelay } from './proxy-auth-relay.mjs';
 
-// Rotating UA pool — picked deterministically per session so a given session
-// keeps a stable fingerprint across reconnects. The Chrome major is derived
-// from the ACTUAL installed Chromium (see ua.mjs), never hardcoded, so the
-// advertised version can't drift from the browser that renders the page — a
-// UA-vs-engine mismatch is itself a bot tell.
+// One user agent: Chrome on Linux, which is what this is. The major comes from
+// the installed Chromium (see ua.mjs), never from a constant, so the advertised
+// version can't drift from the browser that renders the page.
 const CHROME_PATH = process.env.PUPPETEER_EXECUTABLE_PATH ?? '/usr/bin/chromium';
 const CHROME_MAJOR = detectChromeMajor(CHROME_PATH);
-const UA_POOL = buildUaPool(CHROME_MAJOR);
-const FALLBACK_SEED = `${process.pid}:${Date.now()}`;
+const USER_AGENT = buildUserAgent(CHROME_MAJOR);
+if (process.env.BROWSER_SESSION_ID) {
+  // Say so rather than let a deployment believe the seed still picks something.
+  console.log('[browser-bridge] BROWSER_SESSION_ID ignored: every session presents the same user agent (Chrome on Linux)');
+}
 
-const SESSION_ID = process.env.BROWSER_SESSION_ID ?? '';
-const USER_AGENT = pickUa(UA_POOL, SESSION_ID, FALLBACK_SEED);
-
-const stealth = StealthPlugin();
-// Enable every evasion the plugin ships with. Registered once on the shared
-// puppeteer-extra singleton; it hooks the browser's targetcreated, so evasions
-// apply to every page — including ones external CDP clients open (verified).
-const ALL_EVASIONS = [
-  'chrome.app', 'chrome.csi', 'chrome.loadTimes', 'chrome.runtime', 'defaultArgs',
-  'iframe.contentWindow', 'media.codecs', 'navigator.hardwareConcurrency',
-  'navigator.languages', 'navigator.permissions', 'navigator.plugins',
-  'navigator.vendor', 'navigator.webdriver', 'sourceurl', 'user-agent-override',
-  'webgl.vendor', 'window.outerdimensions',
-];
-for (const e of ALL_EVASIONS) stealth.enabledEvasions.add(e);
-puppeteer.use(stealth);
+// Restores the UA client hints that --user-agent blanks, on every page of
+// every browser this process launches (see client-hints.mjs).
+const applyClientHints = createClientHints({
+  userAgent: USER_AGENT,
+  log: (msg) => console.log(`[browser-bridge] ${msg}`),
+});
+const launchBrowser = async (opts) => {
+  const browser = await puppeteer.launch(opts);
+  await applyClientHints(browser);
+  return browser;
+};
 
 // Shared-mode profile. The image creates and chowns this for the `browser`
 // user; mount a volume here to persist it. Passed as puppeteer's
@@ -124,8 +130,18 @@ const COMMON_ARGS = [
   '--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu',
   '--disable-software-rasterizer',
   `--remote-allow-origins=${ALLOWED_ORIGINS}`,
-  '--window-size=1920,1080', '--lang=en-US,en',
+  '--lang=en-US,en',
+  // navigator.webdriver is false natively with this off; no script patches it.
   '--disable-blink-features=AutomationControlled',
+  // Headless Chromium reports an 800x600 screen whatever the window size, so
+  // a 1920x1080 window would be larger than the screen it is on. Give it the
+  // screen a maximized 1920x1080 window sits on.
+  '--window-size=1920,1080', '--window-position=0,0', '--screen-info={1920x1080}',
+  // Headless Chromium has no input device, so `(hover: hover)` and
+  // `(pointer: fine)` are false: a desktop browser that says it has no mouse,
+  // and one that gets a site's touch styles. These are Blink's own settings
+  // (HoverType hover = 2, PointerType fine = 4), applied to every page.
+  '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
   '--disable-features=IsolateOrigins,site-per-process',
   '--enable-features=NetworkService,NetworkServiceInProcess',
   '--enable-webgl', '--enable-accelerated-2d-canvas', '--font-render-hinting=medium',
@@ -298,7 +314,7 @@ async function startShared() {
     userAgent: USER_AGENT,
   });
   console.log('[browser-bridge] launching stealth Chromium...');
-  console.log(`[browser-bridge] Chromium major: ${CHROME_MAJOR} (UA pool tracks the real browser)`);
+  console.log(`[browser-bridge] Chromium major: ${CHROME_MAJOR} (the user agent tracks the real browser)`);
   console.log(`[browser-bridge] UA: ${USER_AGENT}`);
   console.log(`[browser-bridge] profile: ${SHARED_USER_DATA_DIR}`);
 
@@ -312,7 +328,7 @@ async function startShared() {
 
   let browser;
   try {
-    browser = await puppeteer.launch(opts);
+    browser = await launchBrowser(opts);
     console.log('[browser-bridge] stealth Chromium running');
     console.log(`[browser-bridge] CDP (external): ws://0.0.0.0:${EXTERNAL_PORT}/... (via cdp-proxy)`);
   } catch (err) {
@@ -426,13 +442,13 @@ async function startShared() {
 // ════════════════════════════════════════════════════════════════════
 async function startIsolated() {
   const launch = makeIsolatedLauncher({
-    launchBrowser: (opts) => puppeteer.launch(opts),
+    launchBrowser,
     optionsFor: (key, userDataDir) => buildLaunchOptions({
       chromePath: CHROME_PATH,
       commonArgs: COMMON_ARGS,
       debugPort: 0,
       userDataDir,
-      userAgent: pickUa(UA_POOL, key, FALLBACK_SEED),
+      userAgent: USER_AGENT,
     }),
   });
 

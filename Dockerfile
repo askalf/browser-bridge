@@ -3,9 +3,9 @@
 # that wants to connect to a remote Chromium without running the browser
 # itself.
 #
-# Image size ~600MB: chromium itself + node:26-slim + puppeteer-extra
-# stealth deps. We build under non-root `browser` so the running process
-# isn't privileged.
+# Image size ~600MB: chromium itself + node:26-slim + puppeteer-core and the
+# MCP SDK. We build under non-root `browser` so the running process isn't
+# privileged.
 # Digest-pinned (Scorecard Pinned-Dependencies); dependabot's docker ecosystem
 # refreshes the pin so it tracks the 26-slim tag instead of rotting.
 FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
@@ -28,9 +28,8 @@ RUN apt-get update -qq && \
 
 WORKDIR /app
 
-# Install puppeteer-extra + stealth plugin. We pin major versions; the
-# CI release pipeline will rebuild on dependabot bumps so transitive
-# updates land regularly.
+# Install puppeteer-core and the MCP SDK from the committed lockfile. No
+# browser is downloaded: Chromium is the Debian package above.
 COPY package.json package-lock.json /app/
 RUN npm ci --omit=dev
 

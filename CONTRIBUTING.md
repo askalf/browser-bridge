@@ -38,9 +38,10 @@ curl -sf http://127.0.0.1:9222/json/version   # CDP should answer
    or MCP server. A module imported by `launch.mjs` but never `COPY`'d into the
    image passes unit tests yet crashes at boot, so the CI boot smoke matters —
    run the image locally after Dockerfile changes.
-4. If you touch anything that affects evasion (`launch.mjs`, Chromium/puppeteer
-   versions, `stealth-score.mjs`), run the stealth battery — it gates a headline
-   claim and must stay at or above the score floor.
+4. If you touch anything that affects what a site sees (`launch.mjs`, `ua.mjs`,
+   `client-hints.mjs`, Chromium/puppeteer versions, `stealth-score.mjs`), run the
+   stealth battery. It gates a headline claim and must stay at or above the score
+   floor.
 5. Open a pull request against `master`.
 
 ## What CI requires
