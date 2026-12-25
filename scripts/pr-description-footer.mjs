@@ -1,51 +1,32 @@
 #!/usr/bin/env node
-// Takes the tool footer off the end of a pull request description.
+// Reports pull request descriptions that end with the tool footer, for removal by hand.
 //
 // A cloud coding session's GitHub proxy appends a rule and one credit line to every description the
 // session writes, after the session has sent its text, and an edit that takes the line out gets it
-// back. #356 carried the line with nothing here to take it off, and hygiene.yml, which reads a
-// description for exactly that line, failed on it. The script is askalf/platform's
-// tools/pr-description-footer.mjs as of 2026-12-25; a change to the rule is made there first.
+// back. hygiene.yml reads a description for exactly that line.
 //
-// A sweep and not a pull request event: GitHub has no conditional update for a description. A
-// write is the whole text, made from a read a moment earlier, and an edit somebody saves in between
-// is overwritten: the description shows the older text, and only its edit history on GitHub still
-// holds the newer one (review on askalf/dario#2065). So nothing here runs when a pull request opens
-// or is edited. pr-description-footer.yml runs this when somebody dispatches it with pull request
-// numbers, and once an hour on its own schedule, over the pull requests closed in the last
-// SWEEP_DAYS days whose description ends with the footer.
+// This script never writes a description. GitHub has no conditional update for one: a write is the
+// whole text, made from an earlier read, and an edit somebody saves between that read and the write
+// is replaced without notice. No quiet period checked on the read can rule that out, so the script
+// only reads and reports, and the footer comes off by hand in the description editor.
+// pr-description-footer.yml runs this when somebody dispatches it with pull request numbers, and
+// once an hour over the pull requests closed in the last SWEEP_DAYS days.
 //
-// A dispatch narrows that overlap and does not close it (review on askalf/platform#2657), so
-// "done being edited"
-// is checked and not taken on trust: a description is written only when its pull request is closed
-// and nothing has touched the pull request for ten minutes (no edit, comment, push, label or
-// review, by GitHub's updated_at). A footer on a pull request that is open, or was touched since,
-// is reported and left, and the run fails so the miss is seen; run it again later. The hourly sweep
-// lists closed pull requests only, reads each one again before it writes, and leaves one touched
-// since without failing: the next hour takes it. A description that has lost its footer is not
-// written again. A sweep and a dispatch that both read a quiet pull request before either writes
-// both write it, the same text, as two dispatches could before. What remains is somebody saving an
-// edit to a closed, quiet pull request in the instant between this script's read and its write,
-// and the description's edit history keeps what such a write replaced.
-//
-// The rule: a pull request whose head is a branch of this repository, whose description ends with
-// the footer line, loses that line, and the `---` rule above it when the rule stands alone (a blank
-// line or nothing before it). A `---` directly under a line of text is that line's heading
-// underline and stays. Both lines count only as the proxy writes them, from the first column: an
-// indented one is the author's. What is kept is cut from the description, never rebuilt: every byte
-// before the footer block stays as written. Nothing else is read or changed: the line quoted in the
-// middle of a description, or inside a code fence that ends it, is the author's own text. A fork's
-// pull request is left as it is. Comments are not descriptions and are never touched.
+// The rule: a pull request whose head is a branch of this repository is reported when its
+// description ends with the footer line, with or without the `---` rule above it. stripFooter says
+// what removing the block by hand leaves: the line, and the rule when it stands alone (a blank line
+// or nothing before it); a `---` directly under a line of text is that line's heading underline.
+// Both lines count only as the proxy writes them, from the first column: an indented one is the
+// author's. The line quoted in the middle of a description, or inside a code fence that ends it, is
+// the author's own text and is not reported. A fork's pull request is skipped in both modes.
 //
 //   GITHUB_REPOSITORY=owner/name PR_NUMBERS="12 14" GITHUB_TOKEN=<token> node scripts/pr-description-footer.mjs
 //
-// PR_NUMBERS is separated by spaces or commas; the token needs pull-requests: write to edit a
-// description; DRY_RUN, set to anything, reports and writes nothing. With no PR_NUMBERS and
-// GITHUB_EVENT_NAME=schedule (the runner sets it), the script finds the pull requests itself.
-// Exit 0 when every pull request named was read and left right, 1 when any was not (a read or a
-// write failed, or a footer was left because the pull request is open or was just touched), or
-// when PR_NUMBERS names none or holds anything but numbers. A sweep exits 1 only when a read or a
-// write failed.
+// PR_NUMBERS is separated by spaces or commas; the token needs pull-requests: read. With no
+// PR_NUMBERS and GITHUB_EVENT_NAME=schedule (the runner sets it), the script finds the pull
+// requests itself. Each description with the footer is reported as a warning annotation. Exit 0
+// when every pull request was read, 1 when a read failed, or when PR_NUMBERS names none or holds
+// anything but numbers.
 import { pathToFileURL } from 'node:url';
 
 // The line the proxy appends. Its link is the plain one on a public
@@ -104,22 +85,6 @@ export function parseNumbers(raw) {
   return [...new Set(parts.map(Number))];
 }
 
-/** How long a closed pull request must have gone untouched before its description is written. */
-export const QUIET_MS = 10 * 60 * 1000;
-
-/**
- * Why `pr`'s description may not be written at `now` (ms), or null when it may: the pull request
- * is closed and its updated_at is at least QUIET_MS old. An updated_at that cannot be read, or
- * one ahead of `now`, is not quiet. Pure. Exported for the unit test.
- */
-export function notDone(pr, now) {
-  if (pr?.state !== 'closed') return 'the pull request is not closed';
-  const touched = Date.parse(pr?.updated_at ?? '');
-  if (!Number.isFinite(touched)) return 'its updated_at cannot be read';
-  if (now - touched < QUIET_MS) return `it was touched at ${pr.updated_at}, less than ${QUIET_MS / 60000} minutes ago`;
-  return null;
-}
-
 /** How far back the hourly sweep looks, by when a pull request closed. */
 export const SWEEP_DAYS = 7;
 /** The most pages of 100 closed pull requests a sweep lists. */
@@ -156,24 +121,21 @@ function restApi(env) {
   const headers = {
     accept: 'application/vnd.github+json',
     authorization: `Bearer ${env.GITHUB_TOKEN}`,
-    'content-type': 'application/json',
     'user-agent': 'browser-bridge-pr-description-footer',
   };
-  const call = async (method, path, body) => {
-    const res = await fetch(`https://api.github.com${path}`, {
-      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+  // Reads only: the script has no call that writes.
+  const get = async (path) => {
+    const res = await fetch(`https://api.github.com${path}`, { method: 'GET', headers });
+    if (!res.ok) throw new Error(`GET ${path}: ${res.status} ${await res.text()}`);
     return res.json();
   };
   return {
-    pull: (repo, number) => call('GET', `/repos/${repo}/pulls/${number}`),
-    closed: (repo, page) => call('GET', `/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`),
-    setBody: (repo, number, body) => call('PATCH', `/repos/${repo}/pulls/${number}`, { body }),
+    pull: (repo, number) => get(`/repos/${repo}/pulls/${number}`),
+    closed: (repo, page) => get(`/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`),
   };
 }
 
-/** 0 when every PR named was read and left right, 1 when any was not. */
+/** 0 when every PR named was read, 1 when any was not. */
 export async function main(env = process.env, api = restApi(env), now = Date.now) {
   const repo = env.GITHUB_REPOSITORY || '';
   // The hourly run names no pull request and finds them itself. A dispatch always names them.
@@ -187,7 +149,7 @@ export async function main(env = process.env, api = restApi(env), now = Date.now
   }
   if (sweep) console.log(`${numbers.length} closed pull request(s) of the last ${SWEEP_DAYS} days end with the footer.`);
 
-  let failed = 0;
+  let failed = 0, found = 0;
   for (const number of numbers) {
     try {
       const pr = await api.pull(repo, number);
@@ -202,27 +164,14 @@ export async function main(env = process.env, api = restApi(env), now = Date.now
         console.log(`#${number}: no footer at the end of the description.`);
         continue;
       }
-      const held = notDone(pr, now());
-      if (held && sweep) {
-        console.log(`#${number}: footer found and left for a later sweep: ${held}.`);
-        continue;
-      }
-      if (held) {
-        failed++;
-        console.error(`::error::#${number}: footer found and left: ${held}. Run this again once the pull request is closed and ${QUIET_MS / 60000} minutes quiet.`);
-        continue;
-      }
-      if (env.DRY_RUN) {
-        console.log(`#${number}: footer found, DRY_RUN set, nothing written.`);
-        continue;
-      }
-      await api.setBody(repo, number, stripped);
-      console.log(`#${number}: footer removed (${body.length} to ${stripped.length} characters).`);
+      found++;
+      console.log(`::warning::#${number}: the description ends with the tool footer; remove the credit line, and the rule above it, by hand (${body.length} to ${stripped.length} characters).`);
     } catch (err) {
       failed++;
       console.error(`::error::#${number}: ${err.message}`);
     }
   }
+  console.log(`${found} description(s) to clean by hand; nothing was written.`);
   return failed ? 1 : 0;
 }
 

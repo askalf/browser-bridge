@@ -1,27 +1,19 @@
 name: PR description footer
 
-# Takes the tool footer off the end of pull request descriptions: once an hour for the pull
-# requests closed in the last week, and for the pull request numbers it is dispatched with. A
-# cloud coding session's GitHub proxy appends a rule and a credit line to every description the
-# session writes, and an edit that removes the line gets it back. hygiene.yml fails an open pull
-# request on that line and this does not change that: it is for the description a merge leaves.
-# scripts/pr-description-footer.mjs holds the rule and says what it leaves alone;
-# test/pr-description-footer.test.mjs covers both and reads this file.
+# Lists the pull requests whose description ends with the tool footer, for removal by hand: once
+# an hour for the pull requests closed in the last week, and for the pull request numbers it is
+# dispatched with. A cloud coding session's GitHub proxy appends a rule and a credit line to every
+# description the session writes, and an edit that removes the line gets it back. hygiene.yml
+# fails an open pull request on that line and this does not change that.
+# scripts/pr-description-footer.mjs holds the rule; test/pr-description-footer.test.mjs covers it
+# and reads this file.
 #
-# No pull request event starts it, on purpose. GitHub has no conditional update for a description,
-# so a write made from an earlier read overwrites an edit somebody saved in between. A run on every
-# opened or edited event would make that write on descriptions people are still editing (review on
-# askalf/dario#2065). The script writes only where a description is done being edited: the pull
-# request is closed and nothing has touched it for ten minutes.
-#
-# The hourly run takes only pull requests closed in the last week, and one touched in the last ten
-# minutes waits for the next hour. A dispatch cleans the ones it names at once, whenever they
-# closed, and fails when one of them is open or just touched, so the miss is seen.
+# It never edits a description. GitHub has no conditional update for one, so a write made from an
+# earlier read replaces an edit somebody saved in between, and no check on the read rules that out.
+# The token here reads pull requests and nothing more. Each match is a warning annotation on the
+# run. Fork pull requests are skipped in both modes.
 #
 #   gh workflow run pr-description-footer.yml -f prs="356 360"
-#
-# Nothing serializes two sweeps. Each reads a description and writes it at once, and two that
-# overlap on a pull request write the same text.
 
 on:
   schedule:
@@ -30,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       prs:
-        description: Pull request numbers to clean, separated by spaces or commas
+        description: Pull request numbers to check, separated by spaces or commas
         required: true
         type: string
 
@@ -39,12 +31,12 @@ permissions:
 
 jobs:
   strip:
-    # A fork inherits the schedule and has no cloud session's descriptions to clean. A dispatch in
+    # A fork inherits the schedule and has no cloud session's descriptions to check. A dispatch in
     # a fork is its owner's own ask and runs there.
     if: github.event_name != 'schedule' || github.repository == 'askalf/browser-bridge'
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
     # A schedule or a dispatch here runs on browser-bridge-exec; a fork repository has no such
     # runners and runs on GitHub's. The expression is the one every own-code job here uses, which
     # the fleet-status self-test reads.
@@ -58,7 +50,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Strip the footer
+      - name: Report the footer
         env:
           # GITHUB_REPOSITORY the runner already sets.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

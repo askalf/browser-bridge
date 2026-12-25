@@ -54,9 +54,11 @@ Every PR must pass these checks to merge:
 - `hygiene`: no em dash in added text, and no model identity or attribution
   trailer in the PR's commits or its description. Run `npm run hygiene` before
   pushing. A cloud coding session's GitHub proxy appends a credit line to every
-  description the session writes, which fails this check while the PR is open;
-  `pr-description-footer.yml` takes the line off within the hour once the PR is
-  closed and ten minutes quiet, or at once when dispatched with the PR number.
+  description the session writes, which fails this check while the PR is open.
+  `pr-description-footer.yml` lists the PRs of this repository whose description
+  ends with that line, hourly for those closed in the last week and on dispatch
+  for the PR numbers given; it never edits a description, so the line comes off
+  by hand. Fork PRs are skipped in both modes.
 - `analyze (javascript-typescript)` — **CodeQL** static analysis
 - `stealth` — the bot-detection battery, run when you touch the browser/launch
   files; **fails if the stealth score drops below the floor**

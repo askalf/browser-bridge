@@ -11,7 +11,7 @@ function check(label, cond, detail) {
 }
 const header = (label) => console.log(`\n=== ${label} ===`);
 
-const { isFooter, stripFooter, parseNumbers, notDone, QUIET_MS, SWEEP_DAYS, SWEEP_PAGES, recentlyClosedWithFooter, main } = await import('../scripts/pr-description-footer.mjs');
+const { isFooter, stripFooter, parseNumbers, SWEEP_DAYS, SWEEP_PAGES, recentlyClosedWithFooter, main } = await import('../scripts/pr-description-footer.mjs');
 
 // The two lines as they stand at the end of real descriptions, written out
 // here and not taken from the script: a typo in the script's pattern must
@@ -107,28 +107,13 @@ header('parseNumbers');
 const NOW = Date.parse('2026-12-13T12:00:00Z');
 const at = (offsetMs) => new Date(NOW + offsetMs).toISOString();
 
-header('notDone: only a closed pull request nothing has touched for ten minutes is written');
-{
-  const closed = (updated_at) => ({ state: 'closed', updated_at });
-  check('ten minutes is the wait', QUIET_MS === 600000);
-  check('closed and an hour quiet may be written', notDone(closed(at(-3600000)), NOW) === null);
-  check('closed and exactly ten minutes quiet may be written', notDone(closed(at(-QUIET_MS)), NOW) === null);
-  check('closed and a second short of ten minutes may not', notDone(closed(at(-QUIET_MS + 1000)), NOW) !== null);
-  check('closed and touched this second may not', notDone(closed(at(0)), NOW) !== null);
-  check('an updated_at ahead of the clock is not quiet', notDone(closed(at(60000)), NOW) !== null);
-  check('nor is one an hour ahead of it', notDone(closed(at(3600000)), NOW) !== null);
-  check('open may not, however quiet', notDone({ state: 'open', updated_at: at(-86400000) }, NOW) !== null);
-  check('no state may not', notDone({ updated_at: at(-86400000) }, NOW) !== null);
-  check('no updated_at may not', notDone({ state: 'closed' }, NOW) !== null);
-  check('an updated_at that is not a time may not', notDone(closed('soon'), NOW) !== null);
-  check('no pull request may not', notDone(undefined, NOW) !== null);
-}
-
 // Runs main() over `pulls` (number -> PR object, or an Error to throw on read)
-// and returns { code, reads, writes, lists }. `listed` is what the list of closed pull requests
-// answers, a page at a time (an Error to throw); by default every closed one of `pulls`, in one page.
-async function run(pulls, env = {}, { failWrite = new Set(), listed } = {}) {
-  const reads = [], writes = [], lists = [];
+// and returns { code, reads, writes, lists, reported }. `listed` is what the list of closed pull
+// requests answers, a page at a time (an Error to throw); by default every closed one of `pulls`,
+// in one page. The fake API still offers a write, so a call to it would show in `writes`; the
+// script must never make one. `reported` holds the numbers of the warning annotations, in order.
+async function run(pulls, env = {}, { listed } = {}) {
+  const reads = [], writes = [], lists = [], reported = [];
   const pages = listed ?? [Object.entries(pulls).filter(([, pr]) => pr?.state === 'closed').map(([number, pr]) => ({ number: Number(number), ...pr }))];
   const api = {
     async closed(repo, page) {
@@ -144,20 +129,21 @@ async function run(pulls, env = {}, { failWrite = new Set(), listed } = {}) {
       return pr;
     },
     async setBody(repo, number, body) {
-      if (failWrite.has(number)) throw new Error('403');
       writes.push({ repo, number, body });
     },
   };
   const log = console.log, error = console.error;
-  console.log = () => {}; console.error = () => {};
+  const note = (msg) => { const m = /^::warning::#(\d+):/.exec(String(msg)); if (m) reported.push(Number(m[1])); };
+  console.log = note; console.error = note;
   let code;
   try {
     code = await main({ GITHUB_REPOSITORY: 'askalf/browser-bridge', ...env }, api, () => NOW);
   } finally {
     console.log = log; console.error = error;
   }
-  return { code, reads, writes, lists };
+  return { code, reads, writes, lists, reported };
 }
+const rep = (r) => r.reported.join();
 
 // A pull request of this repository, closed and untouched for an hour unless `over` says otherwise.
 const own = (body, over = {}) => ({ body, state: 'closed', updated_at: at(-60 * 60 * 1000), closed_at: at(-60 * 60 * 1000), head: { repo: { full_name: 'askalf/browser-bridge' } }, ...over });
@@ -166,58 +152,39 @@ const footed = (text) => `${text}\n\n---\n${PLAIN}`;
 header('main: one pull request');
 {
   let r = await run({ 5: own(footed('Text.')) }, { PR_NUMBERS: '5' });
-  check('a footer is written away once', r.code === 0 && r.writes.length === 1, r);
-  check('the write names the repository and the PR', r.writes[0]?.repo === 'askalf/browser-bridge' && r.writes[0]?.number === 5);
-  check('the write is the description without the footer', r.writes[0]?.body === 'Text.');
+  check('a footer is reported, and the description is not written', r.code === 0 && rep(r) === '5' && r.writes.length === 0, r);
 
   r = await run({ 5: own('Text.') }, { PR_NUMBERS: '5' });
-  check('no footer: nothing written', r.code === 0 && r.writes.length === 0 && r.reads.length === 1, r);
+  check('no footer: nothing reported', r.code === 0 && rep(r) === '' && r.reads.length === 1, r);
 
   r = await run({ 5: own(null) }, { PR_NUMBERS: '5' });
-  check('no description at all: nothing written', r.code === 0 && r.writes.length === 0, r);
+  check('no description at all: nothing reported', r.code === 0 && rep(r) === '', r);
 
   r = await run({ 5: own(footed('Text.'), { head: { repo: { full_name: 'someone/browser-bridge' } } }) }, { PR_NUMBERS: '5' });
-  check('a fork PR: nothing written', r.code === 0 && r.writes.length === 0, r);
+  check('a fork PR: skipped', r.code === 0 && rep(r) === '' && r.writes.length === 0, r);
 
   r = await run({ 5: own(footed('Text.'), { head: { repo: null } }) }, { PR_NUMBERS: '5' });
-  check('a PR whose fork is gone: nothing written', r.code === 0 && r.writes.length === 0, r);
-
-  r = await run({ 5: own(footed('Text.')) }, { PR_NUMBERS: '5', DRY_RUN: '1' });
-  check('DRY_RUN: nothing written', r.code === 0 && r.writes.length === 0, r);
+  check('a PR whose fork is gone: skipped', r.code === 0 && rep(r) === '' && r.writes.length === 0, r);
 
   r = await run({ 5: own(footed('Text.'), { state: 'open' }) }, { PR_NUMBERS: '5' });
-  check('an open PR with a footer: nothing written, and the run fails', r.code === 1 && r.writes.length === 0, r);
+  check('an open PR with a footer: reported, not written, no failure', r.code === 0 && rep(r) === '5' && r.writes.length === 0, r);
 
   r = await run({ 5: own(footed('Text.'), { updated_at: at(-3 * 60 * 1000) }) }, { PR_NUMBERS: '5' });
-  check('a closed PR touched three minutes ago: nothing written, and the run fails', r.code === 1 && r.writes.length === 0, r);
-
-  r = await run({ 5: own(footed('Text.'), { updated_at: at(-QUIET_MS) }) }, { PR_NUMBERS: '5' });
-  check('a closed PR ten minutes quiet: written', r.code === 0 && r.writes.length === 1, r);
-
-  r = await run({ 5: own(footed('Text.'), { state: 'open' }) }, { PR_NUMBERS: '5', DRY_RUN: '1' });
-  check('DRY_RUN reports an open PR as left, too', r.code === 1 && r.writes.length === 0, r);
+  check('a closed PR touched three minutes ago: reported, not written', r.code === 0 && rep(r) === '5' && r.writes.length === 0, r);
 
   r = await run({ 5: own('Text.', { state: 'open', updated_at: at(0) }) }, { PR_NUMBERS: '5' });
-  check('an open PR with no footer is no failure', r.code === 0 && r.writes.length === 0, r);
+  check('an open PR with no footer is no failure', r.code === 0 && rep(r) === '' && r.writes.length === 0, r);
 }
 
 header('main: a sweep');
 {
   let r = await run({ 1: own(footed('One.')), 2: own('Two.'), 3: own(footed('Three.')) }, { PR_NUMBERS: '1 2,3' });
   check('each PR is read once', JSON.stringify(r.reads) === '[1,2,3]', r.reads);
-  check('only the two with a footer are written', r.code === 0 && r.writes.map((w) => w.number).join() === '1,3', r.writes);
-
-  r = await run({ 1: own(footed('One.')), 2: own(footed('Two.'), { state: 'open' }), 3: own(footed('Three.')) }, { PR_NUMBERS: '1 2 3' });
-  check('an open PR in a sweep is left, fails the run, and the others are still cleaned',
-    r.code === 1 && r.writes.map((w) => w.number).join() === '1,3', r);
+  check('only the two with a footer are reported, none written', r.code === 0 && rep(r) === '1,3' && r.writes.length === 0, r);
 
   r = await run({ 1: own(footed('One.')), 3: own(footed('Three.')) }, { PR_NUMBERS: '1 2 3' });
   check('a PR that cannot be read fails the run', r.code === 1, r.code);
-  check('and the others are still cleaned', r.writes.map((w) => w.number).join() === '1,3', r.writes);
-
-  r = await run({ 1: own(footed('One.')), 2: own(footed('Two.')) }, { PR_NUMBERS: '1 2' }, { failWrite: new Set([1]) });
-  check('a write that fails fails the run', r.code === 1, r.code);
-  check('and the next PR is still written', r.writes.map((w) => w.number).join() === '2', r.writes);
+  check('and the others are still reported', rep(r) === '1,3' && r.writes.length === 0, r);
 
   r = await run({ 1: own(footed('One.')) }, { PR_NUMBERS: '1 two' });
   check('a bad number stops before any read', r.code === 1 && r.reads.length === 0 && r.writes.length === 0, r);
@@ -231,15 +198,15 @@ header('main: the hourly sweep finds the pull requests itself');
   const hourly = { GITHUB_EVENT_NAME: 'schedule' };
   const day = 86_400_000;
   let r = await run({ 1: own(footed('One.')), 2: own('Two.'), 3: own(footed('Three.'), { state: 'open' }), 4: own(footed('Four.')) }, hourly);
-  check('the closed ones with a footer are written, each read again first', r.code === 0 && r.writes.map((w) => w.number).join() === '1,4' && r.reads.join() === '1,4', r);
+  check('the closed ones with a footer are reported, each read again first, none written', r.code === 0 && rep(r) === '1,4' && r.reads.join() === '1,4' && r.writes.length === 0, r);
   check('one list call when the page is short', r.lists.join() === '1', r.lists);
 
   r = await run({ 1: own(footed('One.'), { updated_at: at(-3 * 60 * 1000) }), 2: own(footed('Two.')) }, hourly);
-  check('one touched three minutes ago is left for the next hour, and the run does not fail', r.code === 0 && r.writes.map((w) => w.number).join() === '2', r);
+  check('one touched three minutes ago is reported too, and nothing is written', r.code === 0 && rep(r) === '1,2' && r.writes.length === 0, r);
 
-  // Closed when listed, reopened by the time it is read again: left, no failure.
-  r = await run({ 1: own(footed('One.'), { state: 'open' }) }, hourly, { listed: [[{ number: 1, ...own(footed('One.')) }]] });
-  check('one reopened between the list and the read is left, and the run does not fail', r.code === 0 && r.writes.length === 0 && r.reads.join() === '1', r);
+  // Listed with the footer, edited by the time it is read again: the fresh read decides.
+  r = await run({ 1: own('One, edited.') }, hourly, { listed: [[{ number: 1, ...own(footed('One.')) }]] });
+  check('one whose footer is gone by the second read is not reported', r.code === 0 && rep(r) === '' && r.reads.join() === '1' && r.writes.length === 0, r);
 
   r = await run({ 1: own(footed('One.'), { head: { repo: { full_name: 'someone/browser-bridge' } } }) }, hourly);
   check('a fork PR is not even read', r.code === 0 && r.reads.length === 0 && r.writes.length === 0, r);
@@ -247,17 +214,17 @@ header('main: the hourly sweep finds the pull requests itself');
   r = await run({ 1: own(footed('One.'), { updated_at: at(-(SWEEP_DAYS * day + 60_000)) }) }, hourly);
   check('one last touched before the window is not read', r.code === 0 && r.reads.length === 0, r);
   r = await run({ 1: own(footed('One.'), { updated_at: at(-(SWEEP_DAYS * day - 60_000)) }) }, hourly);
-  check('one touched just inside the window is written', r.code === 0 && r.writes.length === 1, r);
+  check('one touched just inside the window is reported', r.code === 0 && rep(r) === '1', r);
 
   // The window is by the close. A comment brings an older pull request back to the top of the list.
   r = await run({ 1: own(footed('Old.'), { closed_at: at(-30 * day) }), 2: own(footed('Two.')) }, hourly);
-  check('one closed a month ago and touched an hour ago is not read, and the one after it is written', r.code === 0 && r.reads.join() === '2' && r.writes.map((w) => w.number).join() === '2', r);
+  check('one closed a month ago and touched an hour ago is not read, and the one after it is reported', r.code === 0 && r.reads.join() === '2' && rep(r) === '2', r);
   r = await run({ 1: own(footed('One.'), { closed_at: at(-(SWEEP_DAYS * day + 60_000)) }), 2: own(footed('Two.'), { closed_at: at(-(SWEEP_DAYS * day - 60_000)) }) }, hourly);
-  check('closed just outside the window is passed over, just inside is written', r.code === 0 && r.writes.map((w) => w.number).join() === '2' && r.reads.join() === '2', r);
+  check('closed just outside the window is passed over, just inside is reported', r.code === 0 && rep(r) === '2' && r.reads.join() === '2', r);
   r = await run({ 1: own(footed('One.'), { closed_at: null }), 2: own(footed('Two.'), { closed_at: 'soon' }), 3: own(footed('Three.'), { closed_at: undefined }) }, hourly);
-  check('a close time that is missing or cannot be read is passed over', r.code === 0 && r.reads.length === 0 && r.writes.length === 0, r);
+  check('a close time that is missing or cannot be read is passed over', r.code === 0 && r.reads.length === 0 && rep(r) === '', r);
   r = await run({ 1: own(footed('Old.'), { closed_at: at(-30 * day) }) }, { PR_NUMBERS: '1' });
-  check('a dispatch still cleans one closed a month ago', r.code === 0 && r.writes.length === 1, r);
+  check('a dispatch still reports one closed a month ago', r.code === 0 && rep(r) === '1' && r.writes.length === 0, r);
 
   // The list is newest touch first: the first one out of the window ends the reading.
   const full = (from) => Array.from({ length: 100 }, (_, i) => ({ number: from + i, ...own('Text.') }));
@@ -272,17 +239,22 @@ header('main: the hourly sweep finds the pull requests itself');
   check('a list that cannot be read fails the run with nothing written', r.code === 1 && r.writes.length === 0, r);
   r = await run({}, hourly, { listed: [{ message: 'not a list' }] });
   check('a list that is not a list fails the run', r.code === 1, r.code);
-  r = await run({ 1: own(footed('One.')), 2: own(footed('Two.')) }, hourly, { failWrite: new Set([1]) });
-  check('a write that fails fails the run, and the next PR is still written', r.code === 1 && r.writes.map((w) => w.number).join() === '2', r);
-  r = await run({ 1: own(footed('One.')) }, { ...hourly, DRY_RUN: '1' });
-  check('DRY_RUN: found, nothing written', r.code === 0 && r.writes.length === 0 && r.reads.join() === '1', r);
+  r = await run({ 2: own(footed('Two.')) }, hourly, { listed: [[{ number: 1, ...own(footed('One.')) }, { number: 2, ...own(footed('Two.')) }]] });
+  check('a read that fails fails the run, and the next PR is still reported', r.code === 1 && rep(r) === '2' && r.writes.length === 0, r);
 
   r = await run({ 1: own(footed('One.')), 2: own(footed('Two.')) }, { ...hourly, PR_NUMBERS: '2' });
-  check('numbers win over the schedule: only the one named, no list', r.code === 0 && r.writes.map((w) => w.number).join() === '2' && r.lists.length === 0, r);
+  check('numbers win over the schedule: only the one named, no list', r.code === 0 && rep(r) === '2' && r.lists.length === 0, r);
   r = await run({ 1: own(footed('One.')) }, { GITHUB_EVENT_NAME: 'workflow_dispatch' });
   check('a dispatch with no number still fails, and lists nothing', r.code === 1 && r.lists.length === 0 && r.reads.length === 0, r);
   r = await run({ 1: own(footed('One.')) }, { GITHUB_EVENT_NAME: 'schedule', PR_NUMBERS: '  ' });
-  check('blank numbers on the schedule are a sweep', r.code === 0 && r.writes.length === 1, r);
+  check('blank numbers on the schedule are a sweep', r.code === 0 && rep(r) === '1', r);
+}
+
+header('the script has no write');
+{
+  const src = readFileSync(new URL('../scripts/pr-description-footer.mjs', import.meta.url), 'utf8');
+  check('no PATCH, POST, PUT or DELETE in the script', !/\b(PATCH|POST|PUT|DELETE)\b/.test(src));
+  check('no setBody call in the script', !src.includes('setBody'));
 }
 
 // The events a workflow runs on: every key of its block-style `on:` mapping, quotes dropped. A
@@ -307,7 +279,7 @@ header('the workflow that runs it');
   check('so is one in double quotes', eventsOf(withEvent('  "pull_request_target":')).join() === 'pull_request_target,schedule,workflow_dispatch');
   check('a one-line event list is not read as these two', eventsOf(code.replace('\non:\n', '\non: [push, workflow_dispatch]\n')).join() !== 'schedule,workflow_dispatch');
   check('the workflow token reads only', /\npermissions:\n  contents: read\n\n/.test(code));
-  check('the job alone may edit a PR', /\n    permissions:\n      contents: read\n      pull-requests: write\n/.test(code));
+  check('the job reads pull requests and may not edit one', /\n    permissions:\n      contents: read\n      pull-requests: read\n/.test(code) && !/: write\b/.test(code));
   check('the checkout holds this one script', code.includes('sparse-checkout: scripts/pr-description-footer.mjs'));
   check('the checkout leaves no credentials behind', code.includes('persist-credentials: false'));
   check('the numbers reach the script through env', code.includes('PR_NUMBERS: ${{ inputs.prs }}'));
