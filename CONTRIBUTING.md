@@ -77,3 +77,19 @@ OpenSSF Scorecard and actionlint also run on the repo.
 Releases are cut by pushing a `vX.Y.Z` tag: `release.yml` builds the multi-arch
 image (linux/amd64 + linux/arm64) and pushes it to GHCR with a Sigstore build
 attestation. A normal PR needs no release steps.
+
+`release.yml` can also create the tag itself. Dispatch it from the default
+branch with `tag` and the full sha of the release commit as `commit`:
+
+```
+gh workflow run release.yml -f tag=vX.Y.Z -f commit=<full sha>
+```
+
+`scripts/release-tag.mjs` refuses unless that commit is the first on the default
+branch's first-parent history where `package.json` says the version and
+`CHANGELOG.md` has its section: the commit the release PR landed as, not one
+inside it and not a later one. It never moves a tag that exists. A release
+that does not fit (a version re-cut from a later commit, as 0.8.0 was) is
+still a tag pushed by hand. Whoever can
+dispatch a workflow here can cut a release this way, and only of a version a
+merged release PR already declared.

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 Release convention: land changes under `## [Unreleased]`. At release
 time, rename that heading to `## [X.Y.Z] - YYYY-MM-DD`, push a tag
 `vX.Y.Z`, and the release.yml workflow will build + push the GHCR image.
+Dispatching release.yml with the tag and the release commit's sha creates
+the tag for you (CONTRIBUTING.md, Releases).
 -->
 
 ## [Unreleased]
