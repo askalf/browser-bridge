@@ -14,7 +14,9 @@ the tag for you (CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-25
+## [0.9.1] - 2026-12-26
+
+0.9.0 was merged on 2026-12-25 and never tagged or published, so this is the first release with its changes. The code in the image is 0.9.0's; only the version it carries differs.
 
 ### Added
 
