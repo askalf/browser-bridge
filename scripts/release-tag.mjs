@@ -95,20 +95,30 @@ export function githubApi(token, fetchImpl = fetch) {
     });
     return { status: res.status, json: await res.json().catch(() => null) };
   };
+  // What GitHub said, on one line, so a refusal explains itself in the log.
+  const said = (r) => {
+    const message = typeof r.json?.message === "string" ? r.json.message.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+    return message ? `HTTP ${r.status}, ${JSON.stringify(message)}` : `HTTP ${r.status}`;
+  };
   return {
     /** The commit a tag points at, or null when there is no such tag. */
     async tagCommit(repo, tag) {
       const ref = await call("GET", `/repos/${repo}/git/ref/tags/${tag}`);
       if (ref.status === 404) return null;
-      if (ref.status !== 200 || !ref.json?.object?.sha) throw new Error(`reading ${tag}: HTTP ${ref.status}`);
+      if (ref.status !== 200 || !ref.json?.object?.sha) throw new Error(`reading ${tag}: ${said(ref)}`);
       if (ref.json.object.type !== "tag") return ref.json.object.sha;
       const annotated = await call("GET", `/repos/${repo}/git/tags/${ref.json.object.sha}`);
-      if (annotated.status !== 200 || !annotated.json?.object?.sha) throw new Error(`reading the annotated ${tag}: HTTP ${annotated.status}`);
+      if (annotated.status !== 200 || !annotated.json?.object?.sha) throw new Error(`reading the annotated ${tag}: ${said(annotated)}`);
       return annotated.json.object.sha;
     },
     async createTag(repo, tag, commit) {
       const made = await call("POST", `/repos/${repo}/git/refs`, { ref: `refs/tags/${tag}`, sha: commit });
-      if (made.status !== 201) throw new Error(`creating ${tag}: HTTP ${made.status}`);
+      if (made.status === 201) return;
+      // The job token has no workflows permission. The dispatch for 0.9.0 was
+      // refused this way two merges after its commit, both of which had
+      // changed .github/workflows.
+      const hint = made.status === 403 ? `. If ${commit} and the default branch differ under .github/workflows, the job token may not put a ref there: dispatch before a merge changes them, or push the tag by hand` : "";
+      throw new Error(`creating ${tag}: ${said(made)}${hint}`);
     },
   };
 }

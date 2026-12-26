@@ -90,6 +90,9 @@ branch's first-parent history where `package.json` says the version and
 `CHANGELOG.md` has its section: the commit the release PR landed as, not one
 inside it and not a later one. It never moves a tag that exists. A release
 that does not fit (a version re-cut from a later commit, as 0.8.0 was) is
-still a tag pushed by hand. Whoever can
-dispatch a workflow here can cut a release this way, and only of a version a
-merged release PR already declared.
+still a tag pushed by hand. Whoever can dispatch a workflow here can cut a
+release this way, and only of a version a merged release PR already declared.
+
+Dispatch it straight after the release PR merges. The job token has no
+`workflows` permission, and the dispatch for 0.9.0 was refused (HTTP 403) two
+merges after its commit, both of which had changed `.github/workflows`.

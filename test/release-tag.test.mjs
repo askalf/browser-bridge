@@ -231,7 +231,27 @@ test("the API client reads a lightweight or annotated tag, treats 404 as absent 
   calls.length = 0;
   await githubApi("t", fake({ "POST /repos/o/r/git/refs": { status: 201, json: {} } })).createTag("o/r", "v1.2.0", A);
   assert.deepEqual(calls, [["POST", "/repos/o/r/git/refs", JSON.stringify({ ref: "refs/tags/v1.2.0", sha: A })]]);
-  await assert.rejects(githubApi("t", fake({ "POST /repos/o/r/git/refs": { status: 422, json: {} } })).createTag("o/r", "v1.2.0", A), /HTTP 422/);
+  await assert.rejects(githubApi("t", fake({ "POST /repos/o/r/git/refs": { status: 422, json: {} } })).createTag("o/r", "v1.2.0", A), /creating v1\.2\.0: HTTP 422$/);
+});
+
+test("a refusal carries what GitHub said, on one line, and a 403 says what to do", async () => {
+  const fake = (status, json) => async () => ({ status, json: async () => json });
+  await assert.rejects(
+    githubApi("t", fake(422, { message: "Reference already exists" })).createTag("o/r", "v1.2.0", A),
+    /^Error: creating v1\.2\.0: HTTP 422, "Reference already exists"$/,
+  );
+  await assert.rejects(githubApi("t", fake(403, { message: "Resource not accessible by integration" })).createTag("o/r", "v1.2.0", A), (err) => {
+    assert.match(err.message, /HTTP 403, "Resource not accessible by integration"/);
+    assert.match(err.message, /differ under \.github\/workflows.*dispatch before a merge changes them, or push the tag by hand$/);
+    return true;
+  });
+  await assert.rejects(githubApi("t", fake(500, { message: "a\nb\r\n::notice::c " + "x".repeat(400) })).tagCommit("o/r", "v1.2.0"), (err) => {
+    assert.doesNotMatch(err.message, /[\r\n]/, "one line, whatever the body holds");
+    assert.match(err.message, /^reading v1\.2\.0: HTTP 500, "a b ::notice::c x+"$/);
+    assert.ok(err.message.length < 360);
+    return true;
+  });
+  await assert.rejects(githubApi("t", fake(500, { message: { not: "text" } })).tagCommit("o/r", "v1.2.0"), /reading v1\.2\.0: HTTP 500$/);
 });
 
 test("the script only ever creates a ref: no update, no delete, no force", () => {
