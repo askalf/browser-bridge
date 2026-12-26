@@ -16,9 +16,9 @@ name: release
 # A dispatch that also names a commit cuts the release: the `tag` job
 # creates the tag on that commit, then the build runs as for a pushed
 # tag. scripts/release-tag.mjs holds the rules: the dispatch comes from
-# the default branch, the commit is on it, package.json there is the
-# first to say this version, and the changelog has its section. A tag
-# that exists is never moved.
+# the default branch, and the commit is the first on that branch's
+# first-parent history where package.json says this version and the
+# changelog has its section. A tag that exists is never moved.
 
 on:
   push:
@@ -84,8 +84,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           # Check out the tag for manual reruns; defaults to the
-          # pushed tag in the auto-trigger case.
-          ref: ${{ inputs.tag || github.ref }}
+          # pushed tag in the auto-trigger case. The full ref, so a branch
+          # that shares the tag's name is never what gets built.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
       - name: Compute version components
         id: ver

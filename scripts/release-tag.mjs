@@ -7,8 +7,12 @@
 // A pushed tag never comes through here. The rules are in problems(): every
 // one of them is something the merged release PR already settled, so a
 // dispatch can publish only what review let onto the default branch under
-// that version. The script creates one lightweight tag. It never moves or
-// deletes a tag.
+// that version. The release commit is the first one on the default branch's
+// first-parent history where package.json says the version and CHANGELOG.md
+// has its section: the commit a PR landed as, never one inside it, and never
+// a later commit that says the version again. Both files, so a version that
+// went up ahead of its changelog section is not a release yet. The script
+// creates one lightweight tag. It never moves or deletes a tag.
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,12 +38,11 @@ export function problems(f) {
   if (!SHA_RE.test(f.commit ?? "")) out.push(`the commit ${JSON.stringify(f.commit ?? "")} is not a full 40-character sha`);
   if (out.length) return out;
   const version = f.tag.slice(1);
-  if (f.refName !== f.defaultBranch) out.push(`dispatched from ${JSON.stringify(f.refName ?? "")}; a release is cut from ${f.defaultBranch}`);
+  if (f.ref !== `refs/heads/${f.defaultBranch}`) out.push(`dispatched from ${JSON.stringify(f.ref ?? "")}; a release is cut from the ${f.defaultBranch} branch`);
   if (f.shallow) out.push("the checkout is shallow, so the commit's history cannot be read");
-  if (!f.onDefault) out.push(`${f.commit} is not on ${f.defaultBranch}`);
-  if (f.versionAt !== version) out.push(`package.json at the commit says ${f.versionAt ?? "nothing"}, not ${version}`);
-  else if (f.versionBefore === version) out.push(`the commit's parent already says ${version}; tag the commit that set the version`);
-  if (!f.hasSection) out.push(`CHANGELOG.md at the commit has no "## [${version}]" section`);
+  if (!f.onFirstParent) out.push(`${f.commit} is not on ${f.defaultBranch}'s first-parent history; a commit inside a merged PR is not the release commit`);
+  if (!f.firstRelease) out.push(`no commit on ${f.defaultBranch}'s first-parent history has package.json at ${version} and a "## [${version}]" section in CHANGELOG.md`);
+  else if (f.firstRelease !== f.commit) out.push(`${f.firstRelease} is the first commit on ${f.defaultBranch} with package.json at ${version} and its CHANGELOG.md section; that one is the release commit`);
   if (f.existing && f.existing !== f.commit) out.push(`${f.tag} already exists at ${f.existing}; a tag is never moved`);
   return out;
 }
@@ -48,14 +51,22 @@ export function problems(f) {
  * Read the facts problems() judges. An input that is not a tag or a sha is
  * handed to neither git nor the API: problems() refuses it on its shape alone.
  */
-export async function gather({ tag, commit, refName, defaultBranch, repo }, { git, api }) {
-  const facts = { tag, commit, refName, defaultBranch, shallow: false, onDefault: false, versionAt: null, versionBefore: null, hasSection: false, existing: null };
+export async function gather({ tag, commit, ref, defaultBranch, repo }, { git, api }) {
+  const facts = { tag, commit, ref, defaultBranch, shallow: false, onFirstParent: false, firstRelease: null, existing: null };
   if (!TAG_RE.test(tag ?? "") || !SHA_RE.test(commit ?? "")) return facts;
+  const head = `refs/remotes/origin/${defaultBranch}`;
+  const lines = (out) => (out ?? "").split("\n").filter(Boolean);
   facts.shallow = (git(["rev-parse", "--is-shallow-repository"]) ?? "").trim() === "true";
-  facts.onDefault = git(["merge-base", "--is-ancestor", commit, `refs/remotes/origin/${defaultBranch}`]) !== null;
-  facts.versionAt = versionOf(git(["show", `${commit}:package.json`]) ?? "");
-  facts.versionBefore = versionOf(git(["show", `${commit}^:package.json`]) ?? "");
-  facts.hasSection = extractSection(git(["show", `${commit}:CHANGELOG.md`]) ?? "", tag.slice(1)).length > 0;
+  facts.onFirstParent = lines(git(["rev-list", "--first-parent", head])).includes(commit);
+  // Oldest first, the first-parent commits that changed either file: the
+  // first of them to hold both the version and its section is the release.
+  const version = tag.slice(1);
+  for (const sha of lines(git(["log", "--first-parent", "--reverse", "--format=%H", head, "--", "package.json", "CHANGELOG.md"]))) {
+    if (versionOf(git(["show", `${sha}:package.json`]) ?? "") !== version) continue;
+    if (!extractSection(git(["show", `${sha}:CHANGELOG.md`]) ?? "", version)) continue;
+    facts.firstRelease = sha;
+    break;
+  }
   facts.existing = await api.tagCommit(repo, tag);
   return facts;
 }
@@ -104,7 +115,7 @@ export function githubApi(token, fetchImpl = fetch) {
 
 /** Exit code: 0 when the tag is at the commit afterwards, 1 when it is refused. */
 export async function main(env, { git, api, log = console.log }) {
-  const input = { tag: env.TAG, commit: env.COMMIT, refName: env.GITHUB_REF_NAME, defaultBranch: env.DEFAULT_BRANCH, repo: env.GITHUB_REPOSITORY };
+  const input = { tag: env.TAG, commit: env.COMMIT, ref: env.GITHUB_REF, defaultBranch: env.DEFAULT_BRANCH, repo: env.GITHUB_REPOSITORY };
   if (!input.repo || !input.defaultBranch) {
     log("::error::GITHUB_REPOSITORY and DEFAULT_BRANCH are required");
     return 1;

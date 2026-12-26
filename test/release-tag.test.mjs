@@ -1,7 +1,8 @@
 // scripts/release-tag.mjs: the rules a dispatched release must meet before the
 // workflow creates its tag. The rules run against plain facts, then against a
-// real throwaway git repository, then the workflow file is read for the wiring
-// the rules depend on.
+// real throwaway git repository (a direct release commit, a release PR landed
+// as a merge commit, a version said twice, a version ahead of its section),
+// then the workflow file is read for the wiring the rules depend on.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -12,12 +13,12 @@ import { TAG_RE, SHA_RE, gather, githubApi, main, problems, runGit, versionOf } 
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
-const good = () => ({ tag: "v1.2.0", commit: A, refName: "master", defaultBranch: "master", shallow: false, onDefault: true, versionAt: "1.2.0", versionBefore: "1.1.0", hasSection: true, existing: null });
+const C = "c".repeat(40);
+const good = () => ({ tag: "v1.2.0", commit: A, ref: "refs/heads/master", defaultBranch: "master", shallow: false, onFirstParent: true, firstRelease: A, existing: null });
 
 test("the facts of a merged release commit allow the tag", () => {
   assert.deepEqual(problems(good()), []);
   assert.deepEqual(problems({ ...good(), existing: A }), [], "a tag already on the commit is not a problem");
-  assert.deepEqual(problems({ ...good(), versionBefore: null }), [], "a parent with no package.json did not say the version");
 });
 
 test("each rule refuses on its own", () => {
@@ -26,13 +27,14 @@ test("each rule refuses on its own", () => {
     assert.equal(found.length, 1, JSON.stringify(found));
     assert.match(found[0], re);
   };
-  one({ refName: "feature" }, /a release is cut from master/);
+  one({ ref: "refs/heads/feature" }, /a release is cut from the master branch/);
+  one({ ref: "refs/tags/master" }, /a release is cut from the master branch/);
+  one({ ref: "master" }, /a release is cut from the master branch/);
+  one({ ref: undefined }, /a release is cut from the master branch/);
   one({ shallow: true }, /shallow/);
-  one({ onDefault: false }, /is not on master/);
-  one({ versionAt: "1.1.0" }, /says 1\.1\.0, not 1\.2\.0/);
-  one({ versionAt: null }, /says nothing, not 1\.2\.0/);
-  one({ versionBefore: "1.2.0" }, /tag the commit that set the version/);
-  one({ hasSection: false }, /no "## \[1\.2\.0\]" section/);
+  one({ onFirstParent: false }, /not on master's first-parent history/);
+  one({ firstRelease: null }, /no commit on master's first-parent history has package\.json at 1\.2\.0 and a "## \[1\.2\.0\]" section/);
+  one({ firstRelease: C }, /c{40} is the first commit on master with package\.json at 1\.2\.0 and its CHANGELOG\.md section/);
   one({ existing: B }, /already exists at b{40}; a tag is never moved/);
 });
 
@@ -64,17 +66,30 @@ test("versionOf reads a version and nothing else", () => {
 test("gather hands a malformed input to neither git nor the API", async () => {
   const touched = [];
   const deps = { git: (a) => (touched.push(a), ""), api: { tagCommit: async () => (touched.push("api"), null) } };
-  await gather({ tag: "v1.2.0; rm -rf", commit: A, refName: "master", defaultBranch: "master", repo: "o/r" }, deps);
-  await gather({ tag: "v1.2.0", commit: "--upload-pack=x", refName: "master", defaultBranch: "master", repo: "o/r" }, deps);
+  await gather({ tag: "v1.2.0; rm -rf", commit: A, ref: "refs/heads/master", defaultBranch: "master", repo: "o/r" }, deps);
+  await gather({ tag: "v1.2.0", commit: "--upload-pack=x", ref: "refs/heads/master", defaultBranch: "master", repo: "o/r" }, deps);
   assert.deepEqual(touched, []);
 });
 
-// ---- a real repository: master 1.1.0 -> 1.2.0 (the release) -> a later commit, and a side branch ----
+// ---- a real repository ----
+// master, first-parent, oldest first:
+//   before    1.1.0
+//   release   1.2.0, a direct commit
+//   later     still 1.2.0
+//   merge     1.3.0, a merge commit of a release branch (bump, then fix)
+//   noSection 1.4.0 with no changelog section, ever
+//   five      1.5.0
+//   six       1.6.0
+//   revert    1.5.0 again
+//   ahead     1.7.0 in package.json, no section yet
+//   dated     1.7.0 gets its section
+// and off to the side: `side` (1.9.0, never merged).
 
 function repoFixture() {
   const upstream = mkdtempSync(join(tmpdir(), "release-tag-up-"));
   const dir = mkdtempSync(join(tmpdir(), "release-tag-"));
   const g = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const sections = (...versions) => "## [Unreleased]\n\n" + versions.map((v) => `## [${v}] - x\n\n- ${v}\n`).join("\n");
   const commit = (version, changelog, message) => {
     writeFileSync(join(upstream, "package.json"), JSON.stringify({ name: "x", version }));
     writeFileSync(join(upstream, "CHANGELOG.md"), changelog);
@@ -82,35 +97,69 @@ function repoFixture() {
     g(upstream, "commit", "-q", "-m", message);
     return g(upstream, "rev-parse", "HEAD");
   };
+  const touch = (file, message) => {
+    writeFileSync(join(upstream, file), message);
+    g(upstream, "add", "-A");
+    g(upstream, "commit", "-q", "-m", message);
+    return g(upstream, "rev-parse", "HEAD");
+  };
   g(upstream, "init", "-q", "-b", "master");
-  const before = commit("1.1.0", "## [Unreleased]\n\n## [1.1.0] - a\n\n- old\n", "1.1.0");
-  const release = commit("1.2.0", "## [Unreleased]\n\n## [1.2.0] - b\n\n- new\n\n## [1.1.0] - a\n\n- old\n", "release 1.2.0");
-  writeFileSync(join(upstream, "later.txt"), "x");
-  g(upstream, "add", "-A");
-  g(upstream, "commit", "-q", "-m", "later");
-  const later = g(upstream, "rev-parse", "HEAD");
+  const before = commit("1.1.0", sections("1.1.0"), "1.1.0");
+  const release = commit("1.2.0", sections("1.2.0", "1.1.0"), "release 1.2.0");
+  const later = touch("later.txt", "later");
+
   g(upstream, "checkout", "-q", "-b", "side", before);
-  const side = commit("1.3.0", "## [1.3.0] - c\n\n- side\n", "side 1.3.0");
+  const side = commit("1.9.0", sections("1.9.0"), "side 1.9.0");
+
+  // A release PR of two commits, landed as a merge commit.
+  g(upstream, "checkout", "-q", "-b", "release-1.3", later);
+  const bump = commit("1.3.0", sections("1.3.0", "1.2.0", "1.1.0"), "bump to 1.3.0");
+  const fix = touch("fix.txt", "the fix the release needs");
   g(upstream, "checkout", "-q", "master");
-  const noSection = commit("1.4.0", "## [Unreleased]\n\n- not dated yet\n", "1.4.0 without a section");
+  g(upstream, "merge", "-q", "--no-ff", "-m", "release 1.3.0", "release-1.3");
+  const merge = g(upstream, "rev-parse", "HEAD");
+
+  const noSection = commit("1.4.0", sections("1.3.0"), "1.4.0 without a section");
+  const five = commit("1.5.0", sections("1.5.0", "1.3.0"), "1.5.0");
+  const six = commit("1.6.0", sections("1.6.0", "1.5.0", "1.3.0"), "1.6.0");
+  const revert = commit("1.5.0", sections("1.5.0", "1.3.0"), "back to 1.5.0");
+  const ahead = commit("1.7.0", sections("1.5.0", "1.3.0"), "1.7.0 ahead of its section");
+  const dated = commit("1.7.0", sections("1.7.0", "1.5.0", "1.3.0"), "release 1.7.0");
   g(dir, "clone", "-q", upstream, ".");
-  return { dir, upstream, before, release, later, side, noSection, clean: () => { rmSync(dir, { recursive: true, force: true }); rmSync(upstream, { recursive: true, force: true }); } };
+  return { dir, before, release, later, side, bump, fix, merge, noSection, five, six, revert, ahead, dated, clean: () => { rmSync(dir, { recursive: true, force: true }); rmSync(upstream, { recursive: true, force: true }); } };
 }
 
-test("against a real repository, only the commit that set the version passes", async () => {
+test("against a real repository, only the first first-parent commit with the version and its section passes", async () => {
   const r = repoFixture();
   try {
     const git = (args) => runGit(args, r.dir);
-    const api = (existing = null) => ({ tagCommit: async () => existing });
-    const facts = (tag, commit, existing) => gather({ tag, commit, refName: "master", defaultBranch: "master", repo: "o/r" }, { git, api: api(existing) });
+    const found = async (tag, commit, existing = null) =>
+      problems(await gather({ tag, commit, ref: "refs/heads/master", defaultBranch: "master", repo: "o/r" }, { git, api: { tagCommit: async () => existing } })).join(" | ");
 
-    assert.deepEqual(problems(await facts("v1.2.0", r.release)), []);
-    assert.match(problems(await facts("v1.2.0", r.later)).join("|"), /tag the commit that set the version/);
-    assert.match(problems(await facts("v1.2.0", r.before)).join("|"), /says 1\.1\.0, not 1\.2\.0/);
-    assert.match(problems(await facts("v1.3.0", r.side)).join("|"), /is not on master/);
-    assert.match(problems(await facts("v1.4.0", r.noSection)).join("|"), /no "## \[1\.4\.0\]" section/);
-    assert.match(problems(await facts("v1.2.0", B)).join("|"), /is not on master/, "a sha the repository does not have");
-    assert.match(problems(await facts("v1.2.0", r.release, r.later)).join("|"), /a tag is never moved/);
+    assert.equal(await found("v1.2.0", r.release), "");
+    assert.match(await found("v1.2.0", r.later), new RegExp(`^${r.release} is the first commit on master with package\\.json at 1\\.2\\.0`));
+    assert.match(await found("v1.2.0", r.before), new RegExp(`^${r.release} is the first commit on master with package\\.json at 1\\.2\\.0`));
+
+    // The merged release PR: only the merge commit is the release.
+    assert.equal(await found("v1.3.0", r.merge), "");
+    assert.match(await found("v1.3.0", r.bump), /not on master's first-parent history; a commit inside a merged PR/, "the bump inside the PR has the version and lacks the fix");
+    assert.match(await found("v1.3.0", r.bump), new RegExp(`${r.merge} is the first commit on master with package\\.json at 1\\.3\\.0`));
+    assert.match(await found("v1.3.0", r.fix), /not on master's first-parent history/);
+
+    // A version said twice on master: the first time is the release, the revert is not.
+    assert.equal(await found("v1.5.0", r.five), "");
+    assert.match(await found("v1.5.0", r.revert), new RegExp(`^${r.five} is the first commit on master with package\\.json at 1\\.5\\.0`));
+    assert.equal(await found("v1.6.0", r.six), "");
+
+    // A version that went up before its section: the commit that adds the section is the release.
+    assert.equal(await found("v1.7.0", r.dated), "");
+    assert.match(await found("v1.7.0", r.ahead), new RegExp(`^${r.dated} is the first commit on master with package\\.json at 1\\.7\\.0`));
+
+    assert.match(await found("v1.9.0", r.side), /not on master's first-parent history.*no commit on master's first-parent history has package\.json at 1\.9\.0/);
+    assert.match(await found("v1.4.0", r.noSection), /^no commit on master's first-parent history has package\.json at 1\.4\.0 and a "## \[1\.4\.0\]" section in CHANGELOG\.md$/);
+    assert.match(await found("v1.2.0", B), /not on master's first-parent history/, "a sha the repository does not have");
+    assert.match(await found("v1.2.0", r.release, r.later), /a tag is never moved/);
+    assert.match(await found("v7.0.0", r.release), /no commit on master's first-parent history has package\.json at 7\.0\.0/);
   } finally {
     r.clean();
   }
@@ -123,7 +172,7 @@ test("main creates the tag once, creates nothing when refused, and nothing when 
       const created = [];
       const lines = [];
       const code = await main(
-        { GITHUB_REPOSITORY: "o/r", DEFAULT_BRANCH: "master", GITHUB_REF_NAME: "master", ...env },
+        { GITHUB_REPOSITORY: "o/r", DEFAULT_BRANCH: "master", GITHUB_REF: "refs/heads/master", ...env },
         { git: (args) => runGit(args, r.dir), api: { tagCommit: async () => existing, createTag: async (...a) => created.push(a) }, log: (l) => lines.push(l) },
       );
       return { code, created, lines };
@@ -140,8 +189,10 @@ test("main creates the tag once, creates nothing when refused, and nothing when 
 
     for (const env of [
       { TAG: "v1.2.0", COMMIT: r.later },
-      { TAG: "v1.2.0", COMMIT: r.release, GITHUB_REF_NAME: "side" },
-      { TAG: "v1.3.0", COMMIT: r.side },
+      { TAG: "v1.2.0", COMMIT: r.release, GITHUB_REF: "refs/heads/side" },
+      { TAG: "v1.2.0", COMMIT: r.release, GITHUB_REF: "refs/tags/master" },
+      { TAG: "v1.3.0", COMMIT: r.bump },
+      { TAG: "v1.9.0", COMMIT: r.side },
       { TAG: "v1.2.0", COMMIT: "master" },
       { TAG: "latest", COMMIT: r.release },
       { COMMIT: r.release },
@@ -204,6 +255,7 @@ test("release.yml wires the tag job the way the rules assume", () => {
   for (const v of ["TAG: ${{ inputs.tag }}", "COMMIT: ${{ inputs.commit }}", "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}"]) assert.ok(tagJob.includes(v), v);
   const publish = yml.slice(yml.indexOf("\n  publish:\n"));
   assert.match(publish, /needs: tag\n/);
+  assert.ok(publish.includes("ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}"), "publish checks out the tag by its full ref, never a branch of the same name");
   assert.match(publish, /if: \$\{\{ !cancelled\(\) && \(needs\.tag\.result == 'success' \|\| needs\.tag\.result == 'skipped'\) \}\}/, "publish runs after a pushed tag too, and not after a refused one");
   assert.match(yml, /\npermissions:\n  contents: read\n/, "the top-level token stays read-only");
 });
