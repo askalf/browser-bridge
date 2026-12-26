@@ -12,6 +12,13 @@ name: release
 # Idempotent — if you re-run on an existing tag, the same digest is
 # pushed (no-op). Use workflow_dispatch with a tag input for manual
 # rebuilds.
+#
+# A dispatch that also names a commit cuts the release: the `tag` job
+# creates the tag on that commit, then the build runs as for a pushed
+# tag. scripts/release-tag.mjs holds the rules: the dispatch comes from
+# the default branch, the commit is on it, package.json there is the
+# first to say this version, and the changelog has its section. A tag
+# that exists is never moved.
 
 on:
   push:
@@ -23,12 +30,44 @@ on:
         description: 'Tag to build (e.g. v0.0.1)'
         required: true
         type: string
+      commit:
+        description: 'Cut the release: the full sha to create the tag on first (empty when the tag exists)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
+  tag:
+    # Only for a dispatch that names a commit. A pushed tag skips this.
+    if: github.event_name == 'workflow_dispatch' && inputs.commit != ''
+    permissions:
+      contents: write # creates the one tag ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: askalf/ci/actions/checkout-with-retry@3a67cd68a229a72aafad50c78cdb6b44259b7605 # main 2026-12-21, askalf/ci#322
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          # The script and the history it reads are the default branch's,
+          # whatever ref the dispatch named.
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Check the commit and create the tag
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node scripts/release-tag.mjs
+
   publish:
+    needs: tag
+    # Runs after the tag job, or without it when it was skipped.
+    if: ${{ !cancelled() && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     # Write scopes live on the job, not top-level, so the token every other
     # (future) job gets stays read-only — OpenSSF Scorecard's
     # Token-Permissions check zeroes on any top-level write.
